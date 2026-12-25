@@ -17,6 +17,59 @@
 # screensaver: over everything, with the keyboard to itself, until the user
 # comes back or the session locks (see docs/screensaver-mode.md).
 
+# While a login waits for its intro, Omarchy's shell asks through `owe` whether
+# somebody is there, to play the clip, and every 50 ms how it goes. bash reads a
+# script as it runs it: answered here, those calls never read the rest of this
+# file. Whatever is not exactly that goes on below.
+intro_tried=false
+if [[ $1 == _owe && $2 == @(status|intro|render-status) ]]; then
+  intro_run=${XDG_RUNTIME_DIR:-/run/user/$UID}/omarchy-ambient
+  if [[ $2 == render-status ]]; then
+    if [[ $# == 2 && -S $intro_run/video.sock ]] &&
+      intro_reply=$(printf '{"cmd":"status"}\n' | socat -T 2 - "UNIX-CONNECT:$intro_run/video.sock" 2>/dev/null) &&
+      [[ -n $intro_reply ]]; then
+      printf '%s\n' "$intro_reply"
+      exit 0
+    fi
+  elif { read -r intro_at && read -r intro_clip; } 2>/dev/null <"$intro_run/intro-prepared" &&
+    [[ $intro_at =~ ^[0-9]+$ ]] && ((EPOCHSECONDS - intro_at <= 15)); then
+    if [[ $2 == status ]]; then
+      [[ $# != 2 ]] || { echo '{"status":"ok","active":false,"backend":"vdirect","source":"none","choice":"","paused":false,"manual_pause":false,"takeover":true,"intro":"prepared"}'; exit 0; }
+    else
+      # `intro --start first-frame [--hold] [--print-shown] <clip>`
+      intro_tried=true intro_hold=cover intro_say=false intro_ok=false
+      for intro_arg in "${@:3}"; do
+        case $intro_arg in
+          --start | first-frame) ;;
+          --hold) intro_hold=socket ;;
+          --print-shown) intro_say=true ;;
+          "$intro_clip") intro_ok=true ;;
+          *) intro_ok=false; break ;;
+        esac
+      done
+      # Only a shell with the cover of its own (4.6) is waited for by its socket.
+      [[ $intro_hold == socket || -f ${OMARCHY_PATH:-/usr/share/omarchy}/shell/startup-cover.qml ]] || intro_hold=none
+      if $intro_ok && [[ $3 == --start && $4 == first-frame ]]; then
+        # The player may still be opening the clip. Its unit removes the file
+        # if it ends, and then this is no longer waited for.
+        for ((intro_try = 0; intro_try < 400; intro_try++)); do
+          [[ ! -S $intro_run/video.sock && -f $intro_run/intro-prepared ]] || break
+          read -rt 0.01 <> <(:)
+        done
+        if [[ -S $intro_run/video.sock ]] &&
+          intro_reply=$(printf '{"cmd":"show","hold":"%s"}\n' "$intro_hold" |
+            socat -t 2 -T 2 - "UNIX-CONNECT:$intro_run/video.sock" 2>/dev/null) && [[ $intro_reply == *'"shown":true'* ]]; then
+          ! $intro_say || echo shown
+          # The bookkeeping of an intro that plays, with nobody waiting for it.
+          "$0" _owe-intro-shown "$intro_clip" </dev/null >/dev/null 2>&1 &
+          exit 0
+        fi
+      fi
+    fi
+  fi
+  unset intro_run intro_reply intro_at intro_clip intro_hold intro_say intro_ok intro_arg intro_try
+fi
+
 # realpath is a fork on every command: an absolute path that is no link,
 # has no . or .. in it and leads to an omarchy-ambient tree needs none.
 if [[ $0 == /* && ! -L $0 && $0 != */./* && $0 != */../* && -n ${0%/bin/*} ]] &&
@@ -141,6 +194,9 @@ INTRO_CLAIMED_FILE=$RUN_DIR/intro-claimed
 # omarchy-ambient-bg.service not to race BackgroundSwitch.qml's `owe intro`.
 INTRO_SHELL_OWNED_FILE=$RUN_DIR/intro-shell-owned
 INTRO_UNIT=omarchy-ambient-intro
+# When, and which clip, a player decoded ahead of the login intro being asked
+# for (intro_prepare). Read by the first lines of this file.
+INTRO_PREPARED_FILE=$RUN_DIR/intro-prepared
 # The compositor session Omarchy's omarchy-theme-bg-boot-intro last answered
 # for. While Ambient replaces OWE it is written here (session_intro_consume),
 # so that script never waits five seconds for an owed that will not start.
@@ -904,7 +960,10 @@ video_bin() {
 # to the compositor as dmabufs; no libmpv or EGL). An explicit
 # OMARCHY_AMBIENT_VIDEO_BIN pins the libmpv engine unless
 # OMARCHY_AMBIENT_VDIRECT_BIN is set too.
+# With "unproven" the first one there is taken at its word (a login has no 40 ms
+# to spare, and whoever launches it notices when it dies).
 video_direct_bin() {
+  local unproven=${1:-}
   if [[ -n ${OMARCHY_AMBIENT_VDIRECT_BIN+x} ]]; then
     [[ -n $OMARCHY_AMBIENT_VDIRECT_BIN && -x $OMARCHY_AMBIENT_VDIRECT_BIN ]] && echo "$OMARCHY_AMBIENT_VDIRECT_BIN" && return 0
     return 1
@@ -913,7 +972,7 @@ video_direct_bin() {
   local candidate
   for candidate in "$vdirect_host" "$root/lib/omarchy-ambient/video/omarchy-ambient-vdirect" "$root/build/omarchy-ambient-vdirect" "$HOME/.local/lib/omarchy-ambient/video/omarchy-ambient-vdirect" /usr/lib/omarchy-ambient/video/omarchy-ambient-vdirect; do
     # One that lacks a shared library dies in the loader, before its hand-over.
-    [[ -n $candidate && -x $candidate ]] && "$candidate" --help >/dev/null 2>&1 && echo "$candidate" && return 0
+    [[ -n $candidate && -x $candidate ]] && { [[ -n $unproven ]] || "$candidate" --help >/dev/null 2>&1; } && echo "$candidate" && return 0
   done
   return 1
 }
@@ -1081,6 +1140,16 @@ intro_owned_by_shell() {
 # compositor vblank so covers/old layers never drop before Frame 1 is scanned out.
 wait_vdirect_first_frame() {
   local _t _rs
+  # `show` is answered when frame 1 is up. The libmpv engine does not know it.
+  for ((_t = 0; _t < 100; _t++)); do
+    [[ ! -S $VIDEO_SOCK ]] || break
+    sleep 0.01
+  done
+  _rs=$(video_ipc "{\"cmd\":\"show\",\"hold\":\"${1:-none}\"}" 1 || true)
+  if [[ $_rs == *'"shown":true'* ]]; then
+    sleep 0.03
+    return 0
+  fi
   for _t in $(seq 1 40); do
     if [[ -S $VIDEO_SOCK ]]; then
       _rs=$(video_ipc '{"cmd":"status"}' 2>/dev/null || true)
@@ -2534,7 +2603,7 @@ supervise() {
   done < <(targets)
   # The theme intro plays once, with the first launch: a program restarted
   # later, or one for an output plugged in later, starts with the loop.
-  unset OMARCHY_AMBIENT_INTRO
+  unset OMARCHY_AMBIENT_INTRO OMARCHY_AMBIENT_INTRO_ARGS
   ((${#program[@]} > 0)) || exit 1
   evaluate
 
@@ -2772,7 +2841,7 @@ start_unit() {
     -E OMARCHY_AMBIENT_FROM_STILL="$from_still" -E OMARCHY_AMBIENT_FADE_MS="${OMARCHY_AMBIENT_FADE_MS:-300}" \
     -E OMARCHY_AMBIENT_VIDEO_BACKEND="${OMARCHY_AMBIENT_VIDEO_BACKEND:-auto}" \
     -E OMARCHY_AMBIENT_VDIRECT_PATH="$(vdirect_path_env)" \
-    -E OMARCHY_AMBIENT_INTRO="$intro" -E OMARCHY_AMBIENT_SCENE_ENGINE="$SCENE_ENGINE_MEMO" \
+    -E OMARCHY_AMBIENT_INTRO="$intro" -E OMARCHY_AMBIENT_INTRO_ARGS="${intro_args[*]}" -E OMARCHY_AMBIENT_SCENE_ENGINE="$SCENE_ENGINE_MEMO" \
     "$self" supervise "$id" "$choice" || rc=$?
   # Nothing took the handed-over owed: it is not left stopped.
   if ((rc != 0)) && [[ -f $OWE_HANDOFF ]]; then
@@ -2996,20 +3065,30 @@ owe_boot_intro_delegated() {
 # video the user picked, for a loop the user stopped, or with intros or
 # animations off.
 restore_background() {
-  local id= choice= first_login=false target= intro= loop= vbin
+  local id= choice= first_login=false target= intro= loop= vbin intro_args=()
   [[ ! -f $OWE_TAKEOVER_MARKER || -f $BG_LINK_SIG ]] || record_bg_link_sig
   if owe_boot_intro_delegated; then
     systemctl --user -q is-active "$UNIT" && return 0
     id=$(background_selected) || id=
-    [[ -z $id ]] && return 0
+    # The shell plays the intro as its startup cover lifts, and asks for it
+    # through the shim (omarchy-theme-bg-boot-intro -> `owe intro --start
+    # first-frame`): the player is there before it does, decoded, off screen.
+    target=$(realpath "$STATE_DIR/current/background" 2>/dev/null) || target=
+    if [[ -z $id ]]; then
+      intro=$(login_intro_pending "$target") && intro_prepare "$intro" "$target"
+      return 0
+    fi
     choice=$(background_choice)
-    # Defer a saved theme loop that has a boot intro to omarchy-theme-bg-boot-intro
-    # -> `owe intro --start first-frame` so the intro plays when startup-cover lifts.
-    if [[ $id == video ]] && target=$(realpath "$STATE_DIR/current/background" 2>/dev/null) &&
-      [[ -f $target ]] && ! is_video_path "$target" && find_theme_intro "$target" >/dev/null &&
-      loop=$(find_theme_loop "$target" || true) && [[ -n $loop && $choice == "$loop" ]] &&
-      vbin=$(video_play_bin 2>/dev/null) && [[ $vbin != "$(video_bin 2>/dev/null)" ]] &&
-      hypr_animations_enabled; then
+    # A saved theme loop comes after its intro, from the same program.
+    if [[ $id == video ]] && loop=$(find_theme_loop "$target") && [[ $choice == "$loop" ]] &&
+      intro=$(login_intro_pending "$target") && video_direct_bin unproven >/dev/null; then
+      # The shell asked first: its own call starts both.
+      ensure_dir "$RUN_DIR"
+      intro_prepared_claim "$intro" || return 0
+      load_hyprland_plugin >/dev/null 2>&1 || true
+      login_intro_args
+      rm -f "$VIDEO_SOCK"
+      start_unit video "$loop" "" "$intro"
       return 0
     fi
     start_unit "$id" "$choice"
@@ -4235,35 +4314,73 @@ owe_current_name() {
   [[ -n $bg ]] && basename "$bg" || echo none
 }
 
-# hold_intro: Omarchy's shell asks for a login intro held on its first frame
-# (`--hold`) and tells owed's own socket when the startup cover lifts. Ambient
-# answers there once, or plays after three seconds without a word, as owed does.
-hold_intro() {
-  local dir=${XDG_RUNTIME_DIR:-/run/user/$UID}/owe sock _t
-  sock=$dir/owed.sock
-  command -v socat >/dev/null 2>&1 || return 0
-  # A running owed keeps its socket.
-  ! owe_is_active || return 0
-  if [[ -S $sock ]]; then
-    ! timeout 1 socat -u OPEN:/dev/null "UNIX-CONNECT:$sock" 2>/dev/null || return 0
-    rm -f "$sock"
+# The arguments of a login intro: decoded and waiting off screen until `show`
+# says which of the two holds it on frame 1, so that none of the clip is lost
+# behind the startup cover. The development shell asks for that (`--hold`) and
+# lets go on owed's own socket; 4.6 does not ask, and its cover is a program
+# whose socket closes as it quits.
+login_intro_args() {
+  local dir=${XDG_RUNTIME_DIR:-/run/user/$UID}
+  ensure_dir "$dir/owe"
+  intro_args=(--prepare --hold-socket "$dir/owe/owed.sock" --hold-cover "$dir/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-none}/startup-cover.sock")
+}
+
+# intro_prepare <clip> <still>: starts the player of a login intro ahead of
+# the shell asking for it. Whoever makes the file first starts it, so a shell
+# that asks meanwhile waits for that player instead of starting a second one.
+intro_prepare() {
+  local clip=$1 still=$2 vbin vd_path intro_args=()
+  vbin=$(OMARCHY_AMBIENT_VIDEO_BACKEND= video_direct_bin unproven) || return 1
+  ensure_dir "$RUN_DIR"
+  intro_prepared_claim "$clip" || return 1
+  vd_path=$(vdirect_path_env)
+  load_hyprland_plugin >/dev/null 2>&1 || true
+  login_intro_args
+  rm -f "$VIDEO_SOCK"
+  if systemd-run --user --quiet --collect --unit="$INTRO_UNIT" -p KillMode=mixed -p TimeoutStopSec=5 \
+    -p ExecStopPost="/bin/rm -f $INTRO_PREPARED_FILE" \
+    -E PATH="$PATH" -E WAYLAND_DISPLAY -E HYPRLAND_INSTANCE_SIGNATURE \
+    ${vd_path:+-E OMARCHY_AMBIENT_VDIRECT_PATH="$vd_path"} \
+    "$vbin" --namespace omarchy-ambient-video --layer bottom --once --mute --socket "$VIDEO_SOCK" \
+    --to-still "$still" --to-fade-ms 750 "${intro_args[@]}" "$clip" >/dev/null 2>&1; then
+    printf 'unit\n' >"$INTRO_PID_FILE"
+    return 0
   fi
-  [[ ! -e $sock ]] && ensure_dir "$dir" || return 0
-  video_ipc '{"cmd":"pause"}' >/dev/null 2>&1 || return 0
-  # In the background: the shell waits for this command, and for its output.
-  (
-    timeout 3 socat -u "UNIX-LISTEN:$sock,mode=600" OPEN:/dev/null
-    rm -f "$sock"
-    video_ipc '{"cmd":"resume"}'
-  ) </dev/null >/dev/null 2>&1 &
-  # Listening before anyone is told that the intro is on screen.
-  for _t in {1..40}; do
-    [[ ! -S $sock ]] || return 0
-    sleep 0.01
-  done
+  rm -f "$INTRO_PREPARED_FILE"
+  return 1
+}
+
+# Fails while another one, made at most 15 s ago, still stands.
+intro_prepared_claim() {
+  local at=
+  read -r at 2>/dev/null <"$INTRO_PREPARED_FILE" || true
+  [[ $at =~ ^[0-9]+$ ]] && ((EPOCHSECONDS - at <= 15)) || remove_present "$INTRO_PREPARED_FILE"
+  (set -C; printf '%s\n%s\n' "$EPOCHSECONDS" "$1" >"$INTRO_PREPARED_FILE") 2>/dev/null
+}
+
+# The clip of the login intro still to come for the current still, if any:
+# none once this session's was asked for, or with intros or animations off.
+login_intro_pending() {
+  local still=$1 sid clip
+  [[ -f $still ]] && ! is_video_path "$still" && clip=$(find_theme_intro "$still") || return 1
+  sid=$(session_id) || return 1
+  [[ ! -f $BOOT_INTRO_MARKER || $(<"$BOOT_INTRO_MARKER") != "$sid" ]] || return 1
+  [[ ! -f $LOGIN_INTRO_MARKER || $(<"$LOGIN_INTRO_MARKER") != "$sid" ]] || return 1
+  [[ ${OMARCHY_AMBIENT_VIDEO_BACKEND:-auto} != mpv ]] && hypr_animations_enabled || return 1
+  echo "$clip"
+}
+
+# What else a login intro on screen means, whoever started it.
+login_intro_shown() {
+  remove_present "$INTRO_PREPARED_FILE" "$INTRO_SHELL_OWNED_FILE"
+  record_bg_link_sig
+  write_session_marker "$LOGIN_INTRO_MARKER" || true
+  claim_intro "$1"
+  outro_prepare_bg "$1"
 }
 
 owe_intro_cmd() {
+  local asked=("$@")
   local start_mode="" refresh=false hold=false print_shown=false video=""
   while (($#)); do
     case $1 in
@@ -4285,9 +4402,8 @@ owe_intro_cmd() {
     $print_shown && echo shown
     return 0
   fi
-  local vbin target vd_path mpv_bin
+  local vbin target vd_path
   vbin=$(video_play_bin 2>/dev/null) || { echo "No video engine installed" >&2; return 2; }
-  mpv_bin=$(video_bin 2>/dev/null || true)
   vd_path=$(vdirect_path_env)
   [[ -n $vd_path ]] && export OMARCHY_AMBIENT_VDIRECT_PATH=$vd_path
   target=$(readlink -f "$STATE_DIR/current/background" 2>/dev/null || true)
@@ -4305,8 +4421,22 @@ owe_intro_cmd() {
       $print_shown && echo shown
       return 0
     fi
-    load_hyprland_plugin >/dev/null 2>&1 || true
+    #    Nor one that restore is about to start: it is the user's choice.
+    local saved_id= saved_choice= loop=
+    saved_id=$(background_selected) || saved_id=
+    [[ -z $saved_id ]] || saved_choice=$(background_choice)
+    [[ -z $target || ! -f $target ]] || loop=$(find_theme_loop "$target" || true)
+    if $is_boot && [[ -n $saved_id && ! ($saved_id == video && -n $loop && $saved_choice == "$loop") ]]; then
+      $print_shown && echo shown
+      return 0
+    fi
+    if $is_boot && ! $intro_tried; then
+      # restore got here first, just now: its player is the one to show.
+      ensure_dir "$RUN_DIR"
+      intro_prepared_claim "$video" || exec "$self" _owe intro "${asked[@]}"
+    fi
     stop_active_intro
+    load_hyprland_plugin >/dev/null 2>&1 || true
     mkdir -p "$RUN_DIR"
     record_bg_link_sig
     write_session_marker "$LOGIN_INTRO_MARKER" || true
@@ -4315,13 +4445,8 @@ owe_intro_cmd() {
     # 2) Launch gapless intro -> loop when the target still also has a theme
     #    loop (on boot only if that loop was saved; on theme/bg switch whenever
     #    animations and battery allow).
-    local saved_id= saved_choice= loop= want_loop=false launched_loop=false bat_mode
-    saved_id=$(background_selected) || saved_id=
-    [[ -z $saved_id ]] || saved_choice=$(background_choice)
-    if [[ -n $target && -f $target ]]; then
-      loop=$(find_theme_loop "$target" || true)
-    fi
-    if [[ -n $loop && $vbin != "$mpv_bin" ]]; then
+    local want_loop=false launched_loop=false bat_mode how=none
+    if [[ -n $loop && $vbin != "$(video_bin 2>/dev/null || true)" ]]; then
       if $is_boot; then
         [[ $saved_id == video && $saved_choice == "$loop" ]] && want_loop=true
       else
@@ -4337,6 +4462,14 @@ owe_intro_cmd() {
       fi
     fi
     rm -f "$VIDEO_SOCK"
+    # A login intro is held on frame 1 behind the startup cover (login_intro_args).
+    local intro_args=()
+    if $is_boot; then
+      if $hold; then how=socket
+      elif [[ -f ${OMARCHY_PATH:-/usr/share/omarchy}/shell/startup-cover.qml ]]; then how=cover
+      fi
+      [[ $vbin != */omarchy-ambient-vdirect ]] || login_intro_args
+    fi
     if $want_loop; then
       $is_boot || save_background video "$loop"
       start_unit video "$loop" "" "$video"
@@ -4344,6 +4477,7 @@ owe_intro_cmd() {
     else
       local args=(--namespace omarchy-ambient-video --layer bottom --once --mute --socket "$VIDEO_SOCK")
       [[ -n $target && -f $target ]] && args+=(--to-still "$target" --to-fade-ms 750)
+      args+=("${intro_args[@]}")
       if systemd-run --user --quiet --collect --unit="$INTRO_UNIT" -p KillMode=mixed -p TimeoutStopSec=5 \
         -E PATH="$PATH" -E WAYLAND_DISPLAY -E HYPRLAND_INSTANCE_SIGNATURE \
         ${OMARCHY_AMBIENT_VDIRECT_PATH:+-E OMARCHY_AMBIENT_VDIRECT_PATH="$OMARCHY_AMBIENT_VDIRECT_PATH"} \
@@ -4355,15 +4489,13 @@ owe_intro_cmd() {
         printf '%s\n' "$!" >"$INTRO_PID_FILE"
       fi
     fi
-    wait_vdirect_first_frame || true
+    wait_vdirect_first_frame "$how" || true
+    ! $is_boot || remove_present "$INTRO_PREPARED_FILE"
     # On a theme/background switch to an intro+still, tear down any prior live
     # unit only after Frame 1 of the intro is already scanned out on screen.
     if ! $is_boot && ! $launched_loop; then
       clear_background
       systemctl --user stop "$UNIT" 2>/dev/null || true
-    fi
-    if $hold && $is_boot; then
-      hold_intro
     fi
     $print_shown && echo shown
     return 0
@@ -4867,6 +4999,9 @@ case $1 in
   set-background|set)
     [[ -n $2 ]] || { echo "Usage: omarchy-ambient set-background <path>" >&2; exit 1; }
     set_background_media "$2"
+    ;;
+  _owe-intro-shown)
+    login_intro_shown "$2"
     ;;
   _owe)
     shift

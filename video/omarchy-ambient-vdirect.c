@@ -133,6 +133,7 @@ _Static_assert(OM_VD_COL_RANGE_UNSPECIFIED == (int)AVCOL_RANGE_UNSPECIFIED &&
 
 enum { BAT_FULL, BAT_20FPS, BAT_POSTER, BAT_OFF };
 enum { FADE_NONE, FADE_FROM_STILL, FADE_TO_STILL };
+enum { HOLD_GIVEN, HOLD_NONE, HOLD_SOCKET, HOLD_COVER };
 
 typedef struct App App;
 
@@ -194,6 +195,7 @@ typedef struct {
     // A load names two absolute paths, each possibly JSON-escaped.
     char buf[2 * PATH_MAX + 256];
     size_t len;
+    bool half_closed;  // done talking, still owed the answer to `show`
 } IpcClient;
 
 typedef struct {
@@ -382,6 +384,20 @@ struct App {
     bool ipc_bound;
     IpcClient clients[MAX_IPC_CLIENTS];
     uint64_t ipc_gen;
+
+    // A login intro (--prepare, --hold-socket, --hold-cover): see hold_begin
+    bool prepare;               // frame 1 is decoded before anything is mapped; `show` maps it
+    bool shown_wanted;          // `show` came (or nothing had to be waited for)
+    int hold_mode;              // which of the two below `show` asked for (HOLD_*)
+    bool hold;                  // frame 1 stays until hold_release
+    char hold_sock[108];        // listened on: whoever connects lets the clip go
+    char hold_cover[108];       // connected to: the clip goes when the far end closes
+    int hold_listen, hold_peer; // their descriptors
+    ino_t hold_ino;             // the socket made at hold_sock, or 0: only that one is removed
+    double hold_until, hold_retry_until;
+    int tfd_hold;
+    int show_client;            // who waits for frame 1 (its answer), or -1
+    uint64_t show_gen;
 
     // Hyprland
     char hypr_sock[108], hypr_sock2[108];  // sun_path
@@ -663,6 +679,8 @@ static void handover_exec(App* app, const char* why) {
     hypr_reset_all_yuv(app);
     audio_teardown(app);  // PipeWire's threads stop before the exec or exit
     if (app->no_fallback) exit(EXIT_FALLBACK);
+    // Nobody asked to see it yet, and the other engine would map it at once.
+    if (app->prepare && !app->shown_wanted) exit(EXIT_FALLBACK);
     sigset_t none;
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, NULL);  // the other engine handles SIGTERM itself
@@ -3630,7 +3648,8 @@ shown:
 // ------------------------------------------------------------------ Policy
 
 static bool decode_wanted(const App* app) {
-    return !app->user_paused && !app->still_paused && !app->occluded && !app->battery_paused && !app->eof_hold;
+    return !app->user_paused && !app->still_paused && !app->occluded && !app->battery_paused && !app->eof_hold &&
+           !(app->hold && app->first_frame_shown);
 }
 
 static void decoder_unload(App* app) {
@@ -4264,6 +4283,117 @@ static bool snapshot(App* app, const char* path) {
 
 // ------------------------------------------------------------------ IPC
 
+// ------------------------------------------------------------------ Login intro
+
+#define HOLD_SOCKET_S 3.0   // owed's own limit for a held intro nobody lets go
+#define HOLD_COVER_S 12.0   // the startup cover goes after 10 s whatever happens
+#define HOLD_CONNECT_S 2.0  // how long the cover may take to listen
+#define PREPARE_S 15.0      // nobody asked: a clip played once goes away, a loop plays
+
+static bool hold_addr(const char* path, struct sockaddr_un* a) {
+    memset(a, 0, sizeof(*a));
+    a->sun_family = AF_UNIX;
+    size_t n = strlen(path);
+    if (n == 0 || n >= sizeof(a->sun_path)) return false;
+    memcpy(a->sun_path, path, n + 1);
+    return true;
+}
+
+static int hold_connect(const char* path) {
+    struct sockaddr_un a;
+    if (!hold_addr(path, &a)) return -1;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd >= 0 && connect(fd, (struct sockaddr*)&a, sizeof(a)) != 0) {
+        close(fd);
+        fd = -1;
+    }
+    return fd;
+}
+
+static void hold_close(App* app) {
+    if (app->hold_listen >= 0) close(app->hold_listen);
+    if (app->hold_peer >= 0) close(app->hold_peer);
+    app->hold_listen = app->hold_peer = -1;
+    struct stat st;
+    if (app->hold_ino && lstat(app->hold_sock, &st) == 0 && st.st_ino == app->hold_ino) unlink(app->hold_sock);
+    app->hold_ino = 0;
+    if (app->tfd_hold >= 0) arm_timer_periodic(app->tfd_hold, 0);
+}
+
+// The clip goes on from the frame it was held on.
+static void hold_release(App* app) {
+    if (!app->hold) return;
+    app->hold = false;
+    hold_close(app);
+    app->need_rebase = true;
+    app->tick_wanted = true;
+}
+
+// Before frame 1 is on screen: whoever is told that it is may let the clip go
+// at once. With --hold-socket this listens where owed would (a socket that
+// answers is somebody else's and is left alone: no hold then). With
+// --hold-cover it waits for Omarchy's startup cover to quit.
+static void hold_begin(App* app) {
+    bool by_socket = app->hold_sock[0] && (app->hold_mode == HOLD_GIVEN || app->hold_mode == HOLD_SOCKET);
+    bool by_cover = app->hold_cover[0] && !by_socket && (app->hold_mode == HOLD_GIVEN || app->hold_mode == HOLD_COVER);
+    if (!by_socket && !by_cover) return;
+    if (!by_cover) app->hold_cover[0] = '\0';
+    double now = now_mono();
+    if (by_socket) {
+        struct sockaddr_un a;
+        struct stat st;
+        int busy = -1;
+        if (!hold_addr(app->hold_sock, &a) || (busy = hold_connect(app->hold_sock)) >= 0) {
+            if (busy >= 0) close(busy);
+            return;
+        }
+        if (lstat(app->hold_sock, &st) == 0) {
+            if (!S_ISSOCK(st.st_mode)) return;
+            unlink(app->hold_sock);
+        }
+        int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) return;
+        mode_t old = umask(0077);
+        bool ok = bind(fd, (struct sockaddr*)&a, sizeof(a)) == 0;
+        umask(old);
+        if (!ok || listen(fd, 4) != 0) {
+            if (ok) unlink(app->hold_sock);
+            close(fd);
+            return;
+        }
+        app->hold_listen = fd;
+        if (lstat(app->hold_sock, &st) == 0) app->hold_ino = st.st_ino;
+        app->hold_until = now + HOLD_SOCKET_S;
+    } else {
+        app->hold_peer = hold_connect(app->hold_cover);
+        app->hold_until = now + HOLD_COVER_S;
+        app->hold_retry_until = now + HOLD_CONNECT_S;
+    }
+    app->tfd_hold = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+    if (app->tfd_hold < 0) {  // nothing would end the hold
+        hold_close(app);
+        return;
+    }
+    arm_timer_periodic(app->tfd_hold, 50);
+    app->hold = true;
+}
+
+static void hold_tick(App* app) {
+    double now = now_mono();
+    if (app->hold && app->hold_cover[0] && app->hold_peer < 0) {
+        app->hold_peer = hold_connect(app->hold_cover);
+        if (app->hold_peer < 0 && now >= app->hold_retry_until) hold_release(app);  // there is no cover
+    }
+    if (now >= app->hold_until) hold_release(app);
+}
+
+// The cover never writes to us: anything readable is its end.
+static void hold_peer_event(App* app) {
+    char sink[64];
+    ssize_t n = recv(app->hold_peer, sink, sizeof(sink), 0);
+    if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) hold_release(app);
+}
+
 static bool ipc_init(App* app) {
     app->ipc_fd = -1;
     for (int i = 0; i < MAX_IPC_CLIENTS; i++) app->clients[i].fd = -1;
@@ -4314,8 +4444,11 @@ static void status_json(App* app, char* out, size_t out_sz) {
     }
     bool paused = !decode_wanted(app) || app->stalled || app->unloaded;
     double fps = app->vid_fps / (app->divisor > 0 ? app->divisor : 1);
+    // Omarchy 4.6.3 lifts its cover off a video only past second 0, and a
+    // held frame 1 may be waiting for that very cover.
+    double time_pos = app->hold && app->first_frame_shown && app->last_raw < 0.001 ? 0.001 : app->last_raw;
     snprintf(out, out_sz,
-             "{\"ok\":true,\"status\":\"ok\",\"kind\":\"video\",\"has_transition\":%s,\"backend\":\"vdirect\",\"path\":\"%s\",\"media\":\"%s\","
+             "{\"ok\":true,\"status\":\"ok\",\"kind\":\"video\",\"prepared\":%s,\"held\":%s,\"has_transition\":%s,\"backend\":\"vdirect\",\"path\":\"%s\",\"media\":\"%s\","
              "\"ready\":%s,\"paused\":%s,\"user_paused\":%s,\"still_paused\":%s,\"occluded\":%s,"
              "\"occlusion_paused\":%s,\"unloaded\":%s,\"battery_paused\":%s,\"stalled\":%s,\"eof\":%s,"
              "\"width\":%d,\"height\":%d,\"video_width\":%d,\"video_height\":%d,\"fps\":%.3f,"
@@ -4324,13 +4457,14 @@ static void status_json(App* app, char* out, size_t out_sz) {
              "\"in_intro\":%s,\"intro\":\"%s\",\"pc_bytes\":%zu,\"pc_budget\":%zu,\"pc_complete\":%s,"
              "\"retire_slots\":%d,\"extra_surfaces\":%d,\"yuv_matrix\":\"%s\",\"yuv_range\":\"%s\","
              "\"hdr_output\":%s,\"hdr_yuv_cm\":%s,\"decoder\":\"%s\",\"preview\":%s,\"audio\":\"%s\"}",
+             app->prepare && !app->shown_wanted ? "true" : "false", app->hold ? "true" : "false",
              app->fade_kind != FADE_NONE ? "true" : "false",
              om_vd_status_path_name(app->path, app->nv12_stock), media, app->first_frame_shown || app->still_on_parent ? "true" : "false",
              paused ? "true" : "false", app->user_paused ? "true" : "false",
              app->still_paused || (app->battery_paused && app->battery_mode == BAT_POSTER) ? "true" : "false",
              app->occluded ? "true" : "false", app->occluded ? "true" : "false", app->unloaded ? "true" : "false",
              app->battery_paused ? "true" : "false", app->stalled ? "true" : "false", app->eof_hold ? "true" : "false",
-             app->vid_w, app->vid_h, app->vid_w, app->vid_h, fps, app->last_pts, app->last_raw, app->lclock.passes,
+             app->vid_w, app->vid_h, app->vid_w, app->vid_h, fps, app->last_pts, time_pos, app->lclock.passes,
              app->pool_size, app->slim_pool_used ? "true" : "false", app->nv12_ext ? "true" : "false",
              app->downscaled ? "true" : "false", outs, vis, app->presented, app->va_node,
              app->in_intro ? "true" : "false", intro, app->pc_bytes, app->pc_budget,
@@ -4419,6 +4553,19 @@ static const char* media_load(App* app, const char* path, const char* intro, boo
     return NULL;
 }
 
+static void show_answer(App* app) {
+    if (app->show_client < 0 || !app->first_frame_shown) return;
+    IpcClient* c = &app->clients[app->show_client];
+    app->show_client = -1;
+    if (c->fd < 0 || c->generation != app->show_gen) return;
+    wl_display_flush(app->dpy);  // the frame leaves before the word that it did
+    ipc_send(c, "{\"ok\":true,\"status\":\"ok\",\"shown\":true}");
+    if (c->half_closed) {
+        close(c->fd);
+        *c = (IpcClient){ .fd = -1 };
+    }
+}
+
 static void ipc_line(App* app, IpcClient* c, const char* line) {
     const char* root = json_ws(line);
     if (!*root) return;
@@ -4432,6 +4579,20 @@ static void ipc_line(App* app, IpcClient* c, const char* line) {
         char reply[PATH_MAX * 4 + 1024];
         status_json(app, reply, sizeof(reply));
         ipc_send(c, reply);
+    } else if (!strcmp(cmd, "show")) {
+        // {"cmd":"show","hold":"socket"|"cover"|"none"}: which of --hold-socket
+        // and --hold-cover applies. Answered once frame 1 is with the
+        // compositor (show_answer).
+        char how[16];
+        const char* vh = json_key(root, "hold");
+        if (vh && !app->shown_wanted && json_string(vh, how, sizeof(how)))
+            app->hold_mode = !strcmp(how, "socket") ? HOLD_SOCKET : !strcmp(how, "cover") ? HOLD_COVER : HOLD_NONE;
+        app->shown_wanted = true;
+        app->show_client = (int)(c - app->clients);
+        app->show_gen = c->generation;
+        show_answer(app);
+    } else if (app->prepare && !app->shown_wanted && strcmp(cmd, "quit")) {
+        ipc_send(c, "{\"ok\":false,\"status\":\"error\",\"error\":\"prepared, not shown yet\"}");
     } else if (!strcmp(cmd, "snapshot")) {
         char path[PATH_MAX];
         const char* vp = json_key(root, "path");
@@ -4481,6 +4642,7 @@ static void ipc_line(App* app, IpcClient* c, const char* line) {
         ipc_send(c, "{\"ok\":true,\"status\":\"ok\",\"paused\":true}");
     } else if (!strcmp(cmd, "resume")) {
         app->user_paused = false;
+        hold_release(app);
         app->need_rebase = true;
         if (app->still_paused) resume_from_still(app);
         else if (app->unloaded && !app->occluded && !app->battery_paused) decoder_reload(app);
@@ -4542,6 +4704,12 @@ static void ipc_drain(App* app, IpcClient* c) {
             if (c->len > 0) {
                 c->buf[c->len] = '\0';
                 ipc_line(app, c, c->buf);
+            }
+            // It has said all it had to, but `show` still owes it an answer.
+            if (n == 0 && app->show_client == (int)(c - app->clients) && c->generation == app->show_gen) {
+                c->half_closed = true;
+                c->len = 0;
+                return;
             }
             close(c->fd);
             c->fd = -1;
@@ -4685,7 +4853,12 @@ static void usage(FILE* f) {
             "  --intro <path>            Play this clip once first; <video> then loops on, gapless,\n"
             "                            under the intro's last frame (no still or black between)\n"
             "  --socket <path>           JSON-lines control socket (status, snapshot, fade-to-still,\n"
-            "                            pause, resume, load, quit)\n"
+            "                            pause, resume, load, show, quit)\n"
+            "  --prepare                 Decode frame 1 and wait, with nothing on screen, for \"show\" on the\n"
+            "                            control socket (answered once frame 1 is up); 15 s without it:\n"
+            "                            a clip played once exits, a loop plays\n"
+            "  --hold-socket <path>      Stay on frame 1 until somebody connects here (3 s at most)\n"
+            "  --hold-cover <path>       Stay on frame 1 until the program listening here quits (12 s at most)\n"
             "  --low-ram                 Fewer spare decode surfaces (automatic with 2.5 GiB of RAM or less)\n"
             "  --backend <auto|nv12|vpp|egl|shm>\n"
             "                            Presentation path (env OMARCHY_AMBIENT_VDIRECT_PATH)\n"
@@ -4717,6 +4890,7 @@ static uint32_t parse_layer(const char* s) {
 }
 
 static void app_cleanup(App* app) {
+    hold_close(app);
     for (int i = 0; i < MAX_IPC_CLIENTS; i++)
         if (app->clients[i].fd >= 0) close(app->clients[i].fd);
     if (app->ipc_fd >= 0) close(app->ipc_fd);
@@ -5118,6 +5292,47 @@ static const char* media_swap(App* app, const char* path, const char* play, bool
     return NULL;
 }
 
+// --prepare: everything up to frame 1 is done and nothing is mapped (the
+// surfaces are not even made: a compositor holding its splash, or a shell
+// with its own wallpaper up, sees nothing). True when `show` came; false when
+// this process is to end: told to, or nobody asked for PREPARE_S (a loop,
+// which is what the user picked, plays then).
+static bool prepare_wait(App* app) {
+    if (app->ipc_fd < 0) return !app->once;
+    double until = now_mono() + PREPARE_S;
+    int fd_wl = wl_display_get_fd(app->dpy);
+    while (!app->shown_wanted && !app->quit) {
+        double left = until - now_mono();
+        if (left <= 0) {
+            app->hold_mode = HOLD_NONE;
+            return !app->once;
+        }
+        while (wl_display_prepare_read(app->dpy) != 0) wl_display_dispatch_pending(app->dpy);
+        wl_display_flush(app->dpy);
+        struct pollfd p[3 + MAX_IPC_CLIENTS] = { { fd_wl, POLLIN, 0 }, { app->sfd, POLLIN, 0 }, { app->ipc_fd, POLLIN, 0 } };
+        for (int i = 0; i < MAX_IPC_CLIENTS; i++)
+            p[3 + i] = (struct pollfd){ app->clients[i].half_closed ? -1 : app->clients[i].fd, POLLIN, 0 };
+        int pr = poll(p, 3 + MAX_IPC_CLIENTS, (int)(left * 1000) + 1);
+        // Outputs that come and go are followed: the reading is the compositor's.
+        if (pr > 0 && (p[0].revents & POLLIN)) {
+            if (wl_display_read_events(app->dpy) < 0) app->quit = true;
+        } else {
+            wl_display_cancel_read(app->dpy);
+        }
+        if (pr < 0 && errno != EINTR) return false;
+        if (pr <= 0) continue;
+        if ((p[0].revents & (POLLERR | POLLHUP)) || wl_display_dispatch_pending(app->dpy) < 0) {
+            app->exit_code = 1;
+            return false;
+        }
+        if (p[1].revents & POLLIN) return false;
+        for (int i = 0; i < MAX_IPC_CLIENTS; i++)
+            if (app->clients[i].fd >= 0 && p[3 + i].revents) ipc_drain(app, &app->clients[i]);
+        if (p[2].revents & POLLIN) ipc_accept(app);
+    }
+    return !app->quit;
+}
+
 int main(int argc, char** argv) {
     if (argc == 4 && !strcmp(argv[1], "--analyze-tiles")) return analyze_tiles(argv[2], argv[3]);
     // One process, one decode thread: two malloc arenas are plenty, freed
@@ -5138,6 +5353,7 @@ int main(int argc, char** argv) {
     app->to_fade_ms = 750;
     app->loop = true;
     app->ipc_fd = -1;
+    app->hold_listen = app->hold_peer = app->tfd_hold = app->show_client = -1;
     app->hypr_fd = -1;
     app->uevent_fd = -1;
     app->tfd_frame = app->tfd_house = app->tfd_fade = app->sfd = -1;
@@ -5186,6 +5402,12 @@ int main(int argc, char** argv) {
             app->no_fallback = true;
         } else if (!strcmp(a, "--probe")) {
             probe = true;
+        } else if (!strcmp(a, "--prepare")) {
+            app->prepare = true;
+        } else if (!strcmp(a, "--hold-socket") && has) {
+            snprintf(app->hold_sock, sizeof(app->hold_sock), "%s", argv[++i]);
+        } else if (!strcmp(a, "--hold-cover") && has) {
+            snprintf(app->hold_cover, sizeof(app->hold_cover), "%s", argv[++i]);
         } else if (!strcmp(a, "--fps") && has) {
             int v = 0;
             app->user_fps = parse_int(argv[++i], &v) && v > 0 ? v : 0;
@@ -5418,6 +5640,12 @@ int main(int argc, char** argv) {
     app->divisor = om_vd_frame_divisor(app->vid_fps, fps_cap(app));
     if (app->battery_paused) app->paused_since = now_mono();
 
+    if (app->prepare && !prepare_wait(app)) {
+        app_cleanup(app);
+        fflush(NULL);
+        _exit(app->exit_code);
+    }
+    hold_begin(app);
     app->surfaces_enabled = true;
     for (Output* o = app->outputs; o; o = o->next) output_create_surfaces(app, o);
     wl_display_roundtrip(app->dpy);
@@ -5433,7 +5661,7 @@ int main(int argc, char** argv) {
     int fd_wl = wl_display_get_fd(app->dpy);
     app->tick_wanted = true;
     house_schedule(app);
-    enum { PF_WL, PF_FRAME, PF_HOUSE, PF_FADE, PF_SIG, PF_IPC, PF_HYPR, PF_UEVENT, PF_STDIN, PF_FIXED };
+    enum { PF_WL, PF_FRAME, PF_HOUSE, PF_FADE, PF_SIG, PF_IPC, PF_HYPR, PF_UEVENT, PF_STDIN, PF_HOLD, PF_LISTEN, PF_PEER, PF_FIXED };
     // The preview lives as long as the selector holds its stdin open.
     int fd_stdin = app->preview ? STDIN_FILENO : -1;
     while (!app->quit) {
@@ -5449,7 +5677,8 @@ int main(int argc, char** argv) {
         struct pollfd pfd[PF_FIXED + MAX_IPC_CLIENTS];
         int slot[PF_FIXED + MAX_IPC_CLIENTS];
         int fds[PF_FIXED] = { fd_wl,         app->tfd_frame, app->tfd_house,  app->tfd_fade, app->sfd,
-                              app->ipc_fd,   app->hypr_fd,   app->uevent_fd, fd_stdin };
+                              app->ipc_fd,   app->hypr_fd,   app->uevent_fd, fd_stdin,
+                              app->hold ? app->tfd_hold : -1, app->hold_listen, app->hold_peer };
         // Steady playback sleeps through buffer releases (one wakeup per
         // frame, not two): the socket is still polled for a hang-up, and read
         // below whenever anything else wakes the loop.
@@ -5461,7 +5690,7 @@ int main(int argc, char** argv) {
             pfd[n++] = (struct pollfd){ fds[k], (short)(k == PF_WL && !wl_wake ? 0 : POLLIN), 0 };
         }
         for (int i = 0; i < MAX_IPC_CLIENTS; i++) {
-            if (app->clients[i].fd < 0) continue;
+            if (app->clients[i].fd < 0 || app->clients[i].half_closed) continue;
             slot[n] = PF_FIXED + i;
             pfd[n++] = (struct pollfd){ app->clients[i].fd, POLLIN, 0 };
         }
@@ -5525,6 +5754,12 @@ int main(int argc, char** argv) {
             ssize_t r = read(STDIN_FILENO, sink, sizeof(sink));
             if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) app->quit = true;
         }
+        if (rev[PF_PEER]) hold_peer_event(app);
+        if (rev[PF_LISTEN]) hold_release(app);
+        if (rev[PF_HOLD] & POLLIN) {
+            drain_fd(app->tfd_hold);
+            hold_tick(app);
+        }
         if (rev[PF_IPC] & POLLIN) ipc_accept(app);
         if (rev[PF_HYPR] & (POLLIN | POLLHUP | POLLERR)) hypr_drain(app);
         for (int i = 0; i < MAX_IPC_CLIENTS; i++) {
@@ -5544,6 +5779,7 @@ int main(int argc, char** argv) {
             app->tick_wanted = false;
             video_tick(app);
         }
+        show_answer(app);
         house_schedule(app);
     }
     app_cleanup(app);

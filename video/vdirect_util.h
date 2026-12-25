@@ -579,11 +579,14 @@ static inline int om_vd_fallback_argv(int argc, char* const* argv, int video_idx
     out[n++] = bin;
     for (int i = 1; i < argc; i++) {
         const char* a = argv[i];
-        if (strcmp(a, "--backend") == 0 || strcmp(a, "--intro") == 0 || strcmp(a, "--preview-skew") == 0) {
+        if (strcmp(a, "--backend") == 0 || strcmp(a, "--intro") == 0 || strcmp(a, "--preview-skew") == 0 ||
+            strcmp(a, "--hold-socket") == 0 || strcmp(a, "--hold-cover") == 0) {
             i++;
             continue;
         }
-        if (strcmp(a, "--no-fallback") == 0 || strcmp(a, "--loop") == 0 || strcmp(a, "--low-ram") == 0) continue;
+        if (strcmp(a, "--no-fallback") == 0 || strcmp(a, "--loop") == 0 || strcmp(a, "--low-ram") == 0 ||
+            strcmp(a, "--prepare") == 0)
+            continue;
         out[n++] = (i == video_idx && replace && *replace) ? (char*)replace : argv[i];
     }
     out[n] = NULL;
@@ -602,12 +605,13 @@ static inline int om_vd_intro_argv(int argc, char* const* argv, int video_idx, c
     for (int i = 1; i < argc; i++) {
         const char* a = argv[i];
         if (strcmp(a, "--backend") == 0 || strcmp(a, "--intro") == 0 || strcmp(a, "--socket") == 0 ||
-            strcmp(a, "--to-still") == 0 || strcmp(a, "--to-fade-ms") == 0 || strcmp(a, "--preview-skew") == 0) {
+            strcmp(a, "--to-still") == 0 || strcmp(a, "--to-fade-ms") == 0 || strcmp(a, "--preview-skew") == 0 ||
+            strcmp(a, "--hold-socket") == 0 || strcmp(a, "--hold-cover") == 0) {
             i++;
             continue;
         }
         if (strcmp(a, "--no-fallback") == 0 || strcmp(a, "--loop") == 0 || strcmp(a, "--low-ram") == 0 ||
-            strcmp(a, "--once") == 0 || strcmp(a, "--keep-open") == 0 || i == video_idx)
+            strcmp(a, "--once") == 0 || strcmp(a, "--keep-open") == 0 || strcmp(a, "--prepare") == 0 || i == video_idx)
             continue;
         out[n++] = argv[i];
     }

@@ -551,6 +551,14 @@ int main(void) {
                    "--backend", "nv12", "--intro", "/c/intro.mp4", "/t/clip.mp4", NULL };
     nout = om_vd_intro_argv(12, ao, 11, "/c/intro.mp4", "video", outi);
     assert(nout == 3 && !strcmp(outi[1], "--once") && !strcmp(outi[2], "/c/intro.mp4") && outi[3] == NULL);
+    // The login intro's options are vdirect's alone: neither engine line gets them.
+    char* ap[] = { "vdirect", "--prepare", "--hold-socket", "/r/owed.sock", "--hold-cover", "/r/cover.sock",
+                   "--mute", "--loop", "/v.mp4", NULL };
+    nout = om_vd_fallback_argv(9, ap, 8, NULL, "video", outi);
+    assert(nout == 3 && !strcmp(outi[1], "--mute") && !strcmp(outi[2], "/v.mp4") && outi[3] == NULL);
+    nout = om_vd_intro_argv(9, ap, 8, "/i.mp4", "video", outi);
+    assert(nout == 4 && !strcmp(outi[1], "--mute") && !strcmp(outi[2], "--once") && !strcmp(outi[3], "/i.mp4") &&
+           outi[4] == NULL);
 
     // In-memory loop packets: small looping files only, capped at 8 MiB.
     assert(om_vd_pkt_cache_eligible(true, 2 * 1024 * 1024));
