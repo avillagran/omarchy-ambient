@@ -147,7 +147,7 @@ replaces OWE reversibly (with 1:1 `owe` CLI compatibility), and warms the
 selector caches. Remove it with the same command, ending in
 `| bash -s -- --uninstall` (which hands OWE and your shortcuts right back).
 After the install:
-- `Super+Ctrl+Space` or `Super+Ctrl+W` opens the unified **Backgrounds** selector (categories: **Images**, **Native** for Qt Quick and Qt Quick 3D scenes, **Parallax**, **Videos**, **Animated**, **Web**)
+- `Super+Ctrl+Space` or `Super+Ctrl+W` opens the unified **Backgrounds** selector (categories, from top to bottom: **Images**, **Videos**, **Parallax**, **Animated**, **Native** for Qt Quick and Qt Quick 3D scenes, **Web**, **Amiga**, **Game Vibes**)
 - `Super+Shift+Ctrl+Space` or `Super+Ctrl+T` opens the unified **Themes** selector (with live `colors.toml` palette swatches); `B` there turns off the background change, so a theme you apply leaves your background as it is
 - `Tab` or `G` smoothly morphs between **Carousel** and **Tiles Grid**
 

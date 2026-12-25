@@ -77,7 +77,7 @@ const std::vector<std::string> INTERNAL_META_SOURCES = {
     "video", "vibes", "amiga", "ttfx", "screensaver"
 };
 const std::vector<std::string> BG_CATEGORIES = {
-    "images", "native", "parallax", "videos", "animated", "web", "amiga", "vibes"
+    "images", "videos", "parallax", "animated", "native", "web", "amiga", "vibes"
 };
 const std::vector<std::string> SHADER_EXTS = {".frag", ".glsl"};
 const std::vector<std::string> LOOSE_EXTS = {".html", ".svg", ".qml", ".frag", ".glsl"};
@@ -5058,7 +5058,7 @@ void run_cli(SelectorEnv& env, std::vector<std::string> args) {
             return;
         }
         if (rest.size() != 1 || (rest[0] != "all" && !contains_str(BG_CATEGORIES, rest[0]))) {
-            throw SelectorError("usage: omarchy-ambient-select --preview-list [all|images|native|parallax|videos|animated|web|amiga] [--tuning]");
+            throw SelectorError("usage: omarchy-ambient-select --preview-list [all|images|videos|parallax|animated|native|web|amiga|vibes] [--tuning]");
         }
         std::string tsv = format_preview_list_11(env, rest[0]);
         if (!tsv.empty()) {

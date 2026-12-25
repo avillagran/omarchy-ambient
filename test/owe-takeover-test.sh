@@ -700,6 +700,75 @@ assert "boot intro launches transient omarchy-ambient-intro unit" grep -q -- '--
 : >"$runs"
 "$AMBIENT" restore
 assert "restore does not replay boot intro after owe intro --start first-frame" bash -c "! grep -q -- '--unit=omarchy-ambient-intro' '$runs'"
+
+# `owe intro --hold`: the login intro waits on its first frame until the shell,
+# which writes to owed's own socket, says that the startup cover has lifted.
+cat >"$scratch/fake-video.py" <<'PY'
+import socket, sys
+path, log = sys.argv[1:3]
+server = socket.socket(socket.AF_UNIX)
+server.bind(path)
+server.listen(8)
+server.settimeout(20)
+while True:
+    client, _ = server.accept()
+    line = client.recv(4096).decode().strip()
+    open(log, "a").write(line + "\n")
+    client.sendall(b'{"ok":true,"kind":"video","ready":true}\n')
+    client.close()
+PY
+stub socat 'exec /usr/bin/socat "$@"'
+videolog=$scratch/video.calls owed_sock=$XDG_RUNTIME_DIR/owe/owed.sock
+stub systemd-run 'printf "%s\n" "$*" >>"$HOME/systemd-run.calls"
+python3 '"$scratch"'/fake-video.py "$XDG_RUNTIME_DIR/omarchy-ambient/video.sock" '"$videolog"' </dev/null >/dev/null 2>&1 &
+echo $! >'"$scratch"'/fake-video.pid'
+held_intro() {
+  export HYPRLAND_INSTANCE_SIGNATURE=$1
+  shift
+  rm -f "$XDG_RUNTIME_DIR/omarchy-ambient/intro-claimed" "$videolog"
+  PATH="$HOME/.local/bin:$PATH" "$AMBIENT" _owe intro --start first-frame "$@" --print-shown "$login_theme/intros/tide.mp4"
+}
+end_video() { kill "$(<"$scratch/fake-video.pid")" 2>/dev/null; }
+resumed() { grep -qF '"resume"' "$videolog"; }
+assert_eq "a held login intro is announced as shown" "$(held_intro held-1 --hold)" "shown"
+assert "it is paused on its first frame" grep -qF '"pause"' "$videolog"
+assert "and stays there" bash -c "sleep 0.3; ! grep -qF '\"resume\"' '$videolog'"
+assert "with someone listening where the shell will call" test -S "$owed_sock"
+printf '{"cmd":"intro-play"}\n' | socat -u - "UNIX-CONNECT:$owed_sock"
+assert "it plays when the shell lifts the cover" eventually resumed
+assert "and nothing is left on owed's socket" eventually test ! -e "$owed_sock"
+end_video
+held_intro held-2 --hold >/dev/null
+sleep 3.3
+assert "it plays by itself when the shell never calls" eventually resumed
+end_video
+held_intro held-3 >/dev/null
+assert "an intro nobody asked to hold is not paused" bash -c "! grep -qF '\"pause\"' '$videolog'"
+end_video
+python3 "$scratch/fake-video.py" "$owed_sock" "$scratch/owed.calls" & other=$!
+eventually test -S "$owed_sock"
+held_intro held-4 --hold >/dev/null
+assert "a socket somebody answers on is left alone, and the intro just plays" bash -c "test -S '$owed_sock' && ! grep -qF '\"pause\"' '$videolog'"
+end_video; kill "$other"; wait "$other" 2>/dev/null; rm -f "$owed_sock" "$XDG_RUNTIME_DIR/omarchy-ambient/video.sock"
+stub systemd-run 'printf "%s\n" "$*" >>"$HOME/systemd-run.calls"; exit 0'
+
+# A login writes icons and cursors next to the background link, which starts
+# _on-bg-change with nothing recorded yet: the link is not a new choice.
+sig=$XDG_RUNTIME_DIR/omarchy-ambient/bg-link-sig
+for still in "$login_theme/tide.png" "$login_theme/loops/tide.mp4"; do
+  rm -f "$sig" "$XDG_RUNTIME_DIR/omarchy-ambient/intro-claimed"; : >"$runs"
+  ln -sfn "$still" "$link"; touch -h -d '2001-01-01' "$link"
+  "$AMBIENT" _on-bg-change
+  assert "a login does not take ${still##*/} for a new background" test ! -s "$runs"
+  "$AMBIENT" _on-bg-change
+  assert "nor the next time something is written there" test ! -s "$runs"
+done
+ln -sfn "$login_theme/loops/tide.mp4" "$link"
+"$AMBIENT" _on-bg-change
+assert "choosing the same one again plays it" test -s "$runs"
+rm -f "$sig"
+"$AMBIENT" restore
+assert "restore records the background it found" test -s "$sig"
 "$AMBIENT" owe-takeover off
 assert "owe-takeover off removes tagged environment.d PATH shim" test ! -e "$XDG_CONFIG_HOME/environment.d/50-omarchy-ambient.conf"
 unset HYPRLAND_INSTANCE_SIGNATURE

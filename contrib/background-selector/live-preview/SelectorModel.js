@@ -2,8 +2,8 @@
 // filtering, windowing, grid geometry, scrolling and pointer scrubbing.
 // Nothing here touches QML, so tests/selector-model-test.mjs runs it in node.
 
-var CATEGORY_ORDER = ["images", "native", "parallax", "videos", "animated", "web", "amiga", "vibes"]
-var SCREENSAVER_CATEGORIES = ["native", "parallax", "videos", "animated", "web", "amiga", "vibes"]
+var CATEGORY_ORDER = ["images", "videos", "parallax", "animated", "native", "web", "amiga", "vibes"]
+var SCREENSAVER_CATEGORIES = ["videos", "parallax", "animated", "native", "web", "amiga", "vibes"]
 var CATEGORY_META = {
   images: { label: "Images", icon: "\u{F0E09}" },
   native: { label: "Native", icon: "\u{F01A7}" },

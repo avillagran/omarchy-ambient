@@ -1094,6 +1094,15 @@ wait_vdirect_first_frame() {
   return 1
 }
 
+# The link was there before this login: what to bring back is restore's to say.
+# The runtime directory is made at login, as the signature inside it is lost.
+bg_link_from_before_login() {
+  local born link
+  born=$(stat -c %W "${XDG_RUNTIME_DIR:-/run/user/$UID}" 2>/dev/null) || return 1
+  link=$(stat -c %Y "$STATE_DIR/current/background" 2>/dev/null) || return 1
+  [[ $born =~ ^[0-9]+$ ]] && ((born > 0 && link < born))
+}
+
 record_bg_link_sig() {
   local cur=$STATE_DIR/current/background target sig
   [[ -e $cur ]] || return 0
@@ -2988,6 +2997,7 @@ owe_boot_intro_delegated() {
 # animations off.
 restore_background() {
   local id= choice= first_login=false target= intro= loop= vbin
+  [[ ! -f $OWE_TAKEOVER_MARKER || -f $BG_LINK_SIG ]] || record_bg_link_sig
   if owe_boot_intro_delegated; then
     systemctl --user -q is-active "$UNIT" && return 0
     id=$(background_selected) || id=
@@ -3465,7 +3475,15 @@ on_background_change() {
   local cur=$STATE_DIR/current/background lock=${XDG_RUNTIME_DIR:-/run/user/$UID}/omarchy-theme-set.lock
   local target sig last_sig= handled_sig= rounds=0
   [[ -f $OWE_TAKEOVER_MARKER ]] || return 0
-  [[ -f $BG_LINK_SIG ]] && read -r last_sig 2>/dev/null <"$BG_LINK_SIG"
+  if [[ -f $BG_LINK_SIG ]]; then
+    read -r last_sig 2>/dev/null <"$BG_LINK_SIG"
+  elif bg_link_from_before_login; then
+    # A login writes other files next to the link (icons, cursors). Taking the
+    # link for a new choice would replace the saved scene, or play the theme's
+    # intro behind the startup cover.
+    record_bg_link_sig
+    return 0
+  fi
   while ((rounds++ < 4)); do
     # Wait for omarchy-theme-set's critical section (next-theme -> theme ->
     # background swap) to finish before reading the symlink, then release the
@@ -4217,6 +4235,34 @@ owe_current_name() {
   [[ -n $bg ]] && basename "$bg" || echo none
 }
 
+# hold_intro: Omarchy's shell asks for a login intro held on its first frame
+# (`--hold`) and tells owed's own socket when the startup cover lifts. Ambient
+# answers there once, or plays after three seconds without a word, as owed does.
+hold_intro() {
+  local dir=${XDG_RUNTIME_DIR:-/run/user/$UID}/owe sock _t
+  sock=$dir/owed.sock
+  command -v socat >/dev/null 2>&1 || return 0
+  # A running owed keeps its socket.
+  ! owe_is_active || return 0
+  if [[ -S $sock ]]; then
+    ! timeout 1 socat -u OPEN:/dev/null "UNIX-CONNECT:$sock" 2>/dev/null || return 0
+    rm -f "$sock"
+  fi
+  [[ ! -e $sock ]] && ensure_dir "$dir" || return 0
+  video_ipc '{"cmd":"pause"}' >/dev/null 2>&1 || return 0
+  # In the background: the shell waits for this command, and for its output.
+  (
+    timeout 3 socat -u "UNIX-LISTEN:$sock,mode=600" OPEN:/dev/null
+    rm -f "$sock"
+    video_ipc '{"cmd":"resume"}'
+  ) </dev/null >/dev/null 2>&1 &
+  # Listening before anyone is told that the intro is on screen.
+  for _t in {1..40}; do
+    [[ ! -S $sock ]] || return 0
+    sleep 0.01
+  done
+}
+
 owe_intro_cmd() {
   local start_mode="" refresh=false hold=false print_shown=false video=""
   while (($#)); do
@@ -4315,6 +4361,9 @@ owe_intro_cmd() {
     if ! $is_boot && ! $launched_loop; then
       clear_background
       systemctl --user stop "$UNIT" 2>/dev/null || true
+    fi
+    if $hold && $is_boot; then
+      hold_intro
     fi
     $print_shown && echo shown
     return 0

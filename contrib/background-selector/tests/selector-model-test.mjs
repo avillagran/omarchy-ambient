@@ -71,13 +71,15 @@ test("backgrounds: 11 columns parse into items with every field", () => {
 
 test("backgrounds: grouped by the 6 categories in their fixed order", () => {
   const { categories, byCategory } = M.parseBackgroundRows(BACKGROUNDS)
-  assert.deepEqual(categories.map(c => c.id), ["images", "parallax", "videos", "animated", "web", "amiga"])
-  assert.deepEqual(categories.map(c => c.label), ["Images", "Parallax", "Videos", "Animated", "Web", "Amiga"])
-  assert.deepEqual(categories.map(c => c.count), [2, 1, 2, 2, 1, 1])
-  assert.deepEqual(categories.map(c => c.icon), ["\u{F0E09}", "\u{F0563}", "\u{F0567}", "\u{F040C}", "\u{F059F}", "\u{F0297}"])
+  assert.deepEqual(categories.map(c => c.id), ["images", "videos", "parallax", "animated", "web", "amiga"])
+  assert.deepEqual(categories.map(c => c.label), ["Images", "Videos", "Parallax", "Animated", "Web", "Amiga"])
+  assert.deepEqual(categories.map(c => c.count), [2, 2, 1, 2, 1, 1])
+  assert.deepEqual(categories.map(c => c.icon), ["\u{F0E09}", "\u{F0567}", "\u{F0563}", "\u{F040C}", "\u{F059F}", "\u{F0297}"])
   assert.deepEqual(byCategory.animated, [5, 6])
   assert.deepEqual(byCategory.amiga, [7])
-  assert.deepEqual(categories[2].indices, [3, 4])
+  assert.deepEqual(categories[1].indices, [3, 4])
+  assert.deepEqual(M.CATEGORY_ORDER, ["images", "videos", "parallax", "animated", "native", "web", "amiga", "vibes"])
+  assert.deepEqual(M.SCREENSAVER_CATEGORIES, M.CATEGORY_ORDER.slice(1))
 })
 
 test("backgrounds: row order is kept inside a category even when rows interleave", () => {
@@ -104,7 +106,7 @@ test("backgrounds: empty categories are dropped unless asked for", () => {
 test("backgrounds: the screensaver accepts all non-image categories including videos, amiga and vibes", () => {
   const withVibes = BACKGROUNDS + "\n" + row("vibes", "vibes:neon-swarm", "Neon Swarm", "/p/neon.svg", "", "vibes:neon-swarm", "0", "0", "0", "0", "vibes")
   const { items, categories } = M.parseBackgroundRows(withVibes, { only: M.SCREENSAVER_CATEGORIES })
-  assert.deepEqual(categories.map(c => c.id), ["parallax", "videos", "animated", "web", "amiga", "vibes"])
+  assert.deepEqual(categories.map(c => c.id), ["videos", "parallax", "animated", "web", "amiga", "vibes"])
   assert.equal(M.canBeScreensaver(items[0]), true)
   assert.equal(M.canBeScreensaver(items[items.length - 1]), true)
   assert.equal(M.canBeScreensaver({ kind: "image", category: "images" }), false)
@@ -251,7 +253,7 @@ test("lookup: by id, by what is applied, by category", () => {
   assert.equal(M.indexOfApplied(items, "/v/city.mp4"), 4)
   assert.equal(M.indexOfApplied(items, ""), -1)
   assert.equal(M.indexOfApplied(items, "unknown"), -1)
-  assert.equal(M.categoryIndexFor(categories, "videos"), 2)
+  assert.equal(M.categoryIndexFor(categories, "videos"), 1)
   assert.equal(M.categoryIndexFor(categories, "themes"), -1)
   // An empty applied column falls back to the id.
   const bare = M.parseBackgroundRows([
@@ -866,7 +868,7 @@ test("custom run and qml kinds: land in their own tabs, non-tunable, screensaver
     row("qml", "orbit-qml", "Orbit QML", "/p/orbit.png", "", "orbit-qml", "0", "0", "0", "0", "native")
   ].join("\n")
   const { items, categories } = M.parseBackgroundRows(tsv)
-  assert.deepEqual(categories.map(c => c.id), ["native", "animated"])
+  assert.deepEqual(categories.map(c => c.id), ["animated", "native"])
   assert.equal(M.parseBackgroundRows(row("qml", "q", "Q", "p")).items[0].category, "native")
   assert.equal(items.length, 3)
   assert.equal(M.tunable(items[0]), false)
