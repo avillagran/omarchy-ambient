@@ -1,9 +1,11 @@
 #!/bin/bash
 
 # Plays demos in FS-UAE from the saved states the pack ships, so each starts
-# on its first effect instead of the boot screens, muted.
+# on its first effect instead of the boot screens. Muted unless mute=off, and
+# then only one monitor sounds.
 #
-# As a background it plays the chosen demo, or a random one without a choice.
+# As a background it plays the chosen demo, or a random one without a choice,
+# and with loop=on starts it over when the time the pack measured is up.
 # As a screensaver it plays the chosen demo first, then the others in a random
 # order without repeats, each for as long as the pack measured it runs and at
 # most max_demo_seconds. The next demo starts before the last one ends, so the
@@ -11,40 +13,77 @@
 
 demos=$OMARCHY_AMBIENT_DATA/demos
 
-# The demos play muted, so FS-UAE does not need the sound server. It still
-# opens a stream through OpenAL, and when the server has stopped answering,
-# that blocks the start for the Pulse protocol's thirty seconds. Offer the
-# server a short silent stream first; when it does not take it within two
-# seconds, FS-UAE runs with OpenAL's null driver and starts at once.
+# FS-UAE opens a stream through OpenAL even when muted, and when the sound
+# server has stopped answering, that blocks the start for the Pulse protocol's
+# thirty seconds. Offer the server a short silent stream first; when it does
+# not take it within two seconds, FS-UAE runs with OpenAL's null driver and
+# starts at once.
 sound_server_answers() {
   command -v paplay >/dev/null || return 0
   head -c 1600 /dev/zero |
     timeout 2 paplay --raw --format=s16le --channels=1 --rate=8000 --volume=0 2>/dev/null
 }
 
+# Every monitor runs this script. The one that holds the lock has the sound; the
+# others ask again with each demo they start, in case it is gone.
+if [[ ${OMARCHY_AMBIENT_SETTING_MUTE:-on} == off ]]; then
+  exec 9>"$OMARCHY_AMBIENT_DATA/sound-$OMARCHY_AMBIENT_PLACEMENT.lock"
+fi
+has_sound() {
+  [[ ${OMARCHY_AMBIENT_SETTING_MUTE:-on} == off ]] && flock -w 1 9
+}
+
 # play <demo> <slot>: starts FS-UAE on the demo in the background. Two slots,
 # so the next demo restores its state while the last one still shows.
 play() {
-  local config state=$OMARCHY_AMBIENT_RUNTIME/$2 audio=()
+  local config state=$OMARCHY_AMBIENT_RUNTIME/$2 audio=() volume=0
   config="$demos/$1/$(jq -r '.variants[0].config' "$demos/$1/config.json")"
   mkdir -p "$state"
   cp "${config%/*}"/state/*.uss "$state/Saved State 1.uss"
   sound_server_answers || audio=(ALSOFT_DRIVERS=null)
+  has_sound && volume=100
 
   # SDL would otherwise inhibit idle, keeping the lock screen away. FS-UAE
   # keeps its logs and caches under the source's data, not in ~/Documents.
   env SDL_VIDEODRIVER=wayland SDL_VIDEO_ALLOW_SCREENSAVER=1 "${audio[@]}" omarchy-ambient layer fs-uae "$config" \
-    --base-dir="$OMARCHY_AMBIENT_DATA/fs-uae" --state-dir="$state" --load-state=1 --volume=0 \
+    --base-dir="$OMARCHY_AMBIENT_DATA/fs-uae" --state-dir="$state" --load-state=1 --volume="$volume" \
     --fullscreen=0 --borderless=1 --keep-aspect=0 \
     --window-width="${OMARCHY_AMBIENT_WIDTH:-1920}" --window-height="${OMARCHY_AMBIENT_HEIGHT:-1080}" \
-    --automatic-input-grab=0 --initial-input-grab=0 --keyboard-input-grab=0 &
+    --automatic-input-grab=0 --initial-input-grab=0 --keyboard-input-grab=0 9>&- &
 }
 
-# How long a demo plays: the pack's measurement, capped.
+# The seconds the pack measured the demo runs, or nothing.
+measured() {
+  local seconds
+  seconds=$(jq -r '.variants[0].playback.duration_seconds // empty' "$demos/$1/config.json")
+  [[ $seconds =~ ^[1-9][0-9]*$ ]] && echo "$seconds"
+}
+
+# How long a demo plays as the screensaver: its measurement, capped.
 duration() {
   local seconds maximum=${OMARCHY_AMBIENT_SETTING_MAX_DEMO_SECONDS:-600}
-  seconds=$(jq -r '.variants[0].playback.duration_seconds // empty' "$demos/$1/config.json")
-  [[ $seconds =~ ^[0-9]+$ ]] && ((seconds < maximum)) && echo "$seconds" || echo "$maximum"
+  seconds=$(measured "$1") && ((seconds < maximum)) && echo "$seconds" || echo "$maximum"
+}
+
+# hold <pid> <seconds>: until the program ends or has run that long. In short
+# steps, so the time a hidden background spends stopped does not count.
+hold() {
+  local left=$2 timer
+  while ((left > 0)) && kill -0 "$1" 2>/dev/null; do
+    sleep $((left < 10 ? left : 10)) &
+    timer=$!
+    wait -n "$1" "$timer"
+    kill "$timer" 2>/dev/null
+    ((left -= 10))
+  done
+}
+
+# hand_over <pid>: ends the last program once the next one has had the time to
+# restore its state.
+hand_over() {
+  sleep "${OMARCHY_AMBIENT_SETTING_TRANSITION_SECONDS:-3}"
+  kill "$1" 2>/dev/null
+  wait "$1"
 }
 
 mapfile -t order < <(find "$demos" -mindepth 2 -maxdepth 2 -name config.json -printf '%h\n' | xargs -rn 1 basename | shuf)
@@ -55,7 +94,17 @@ fi
 
 if [[ $OMARCHY_AMBIENT_PLACEMENT != screensaver ]]; then
   play "${order[0]}" 0
-  wait $!
+  current=$! slot=0
+  if [[ ${OMARCHY_AMBIENT_SETTING_LOOP:-on} == on ]] && seconds=$(measured "${order[0]}"); then
+    while hold "$current" "$seconds"; kill -0 "$current" 2>/dev/null; do
+      previous=$current slot=$((1 - slot))
+      play "${order[0]}" "$slot"
+      current=$!
+      hand_over "$previous"
+    done
+  fi
+  # One that ended by itself is the supervisor's to start again.
+  wait "$current"
   exit
 fi
 
@@ -65,16 +114,11 @@ while :; do
   play "$demo" $((shown % 2))
   current=$!
   if [[ -n $previous ]]; then
-    sleep "${OMARCHY_AMBIENT_SETTING_TRANSITION_SECONDS:-3}"
-    kill "$previous" 2>/dev/null
-    wait "$previous"
+    hand_over "$previous"
   fi
   echo "playing $demo"
 
-  sleep "$(duration "$demo")" &
-  timer=$!
-  wait -n "$current" "$timer"
-  kill "$timer" 2>/dev/null
+  hold "$current" "$(duration "$demo")"
   # A demo that ended by itself leaves nothing to hand over from.
   previous=$current
   kill -0 "$current" 2>/dev/null || previous=

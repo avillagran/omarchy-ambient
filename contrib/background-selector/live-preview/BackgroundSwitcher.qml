@@ -56,7 +56,7 @@ Item {
   readonly property string activeCategoryId: backgroundsMode && categories[categoryIndex] ? categories[categoryIndex].id : ""
   property string currentTab: ""
   property bool amigaLoop: true
-  property bool amigaMute: false
+  property bool amigaMute: true
 
   property var currentItems: []
   // Bumped when currentItems is changed in place or replaced.
@@ -747,6 +747,7 @@ Item {
       energySaverRead.running = true
       freezeRead.running = true
       qualityRead.running = true
+      amigaRead.running = true
       root.askModels()
       newerRead.running = true
       currentBothProc.running = true
@@ -991,16 +992,26 @@ Item {
   function amigaActive() { return root.backgroundsMode && !!root.selectedItem && root.selectedItem.kind === "amiga" }
   function audioActive() { return root.backgroundsMode && root.tunable(root.selectedItem) }
 
+  // The Amiga demos' options. A demo that is the background starts again to take
+  // them, so they are told only once the key rests.
   function toggleAmigaLoop() {
-    if (!root.amigaActive()) return
-    Quickshell.execDetached([root.home + "/.config/omarchy/plugins/io.github.avillagran.omarchy-amiga/bin/omarchy-amiga", "toggle-loop"])
     root.amigaLoop = !root.amigaLoop
+    amigaApplyTimer.restart()
   }
-
   function toggleAmigaMute() {
-    if (!root.amigaActive()) return
-    Quickshell.execDetached([root.home + "/.config/omarchy/plugins/io.github.avillagran.omarchy-amiga/bin/omarchy-amiga", "toggle-mute"])
     root.amigaMute = !root.amigaMute
+    amigaApplyTimer.restart()
+  }
+  Timer {
+    id: amigaApplyTimer
+    interval: 600
+    onTriggered: Quickshell.execDetached(root.amigaCommand([]))
+  }
+  // The selector told the options, and then what is in args. In that order: a
+  // choice applied right after the key would else lose to the restart.
+  function amigaCommand(args) {
+    return ["sh", "-c", '"$0" --amiga loop "$1"; "$0" --amiga mute "$2"; shift 2; [ $# -eq 0 ] || exec "$0" "$@"',
+      root.scriptPath("bin/select"), root.amigaLoop ? "on" : "off", root.amigaMute ? "on" : "off"].concat(args)
   }
 
   // The arrows change how fine the selected scene is drawn. A background shows
@@ -1159,8 +1170,11 @@ Item {
     resolutionApplyTimer.stop()
     root.resolutionChanged = false
     const flag = asScreensaver ? "--apply-ss" : "--apply-bg"
-    Quickshell.execDetached([root.scriptPath("bin/select"), flag, item.category, item.id]
-      .concat(pending ? [String(root.resolutionSteps), String(root.fpsLimit)] : []))
+    const args = [flag, item.category, item.id]
+      .concat(pending ? [String(root.resolutionSteps), String(root.fpsLimit)] : [])
+    const amigaPending = amigaApplyTimer.running
+    amigaApplyTimer.stop()
+    Quickshell.execDetached(amigaPending ? root.amigaCommand(args) : [root.scriptPath("bin/select")].concat(args))
     const choiceId = item.applied || item.id
     if (asScreensaver) {
       root.activeSsChoice = choiceId
@@ -1470,17 +1484,16 @@ Item {
   }
 
   Process {
-    id: readAmigaLoopProc
-    command: ["cat", root.home + "/.local/state/omarchy/amiga/loop"]
-    running: root.opened && root.amigaActive()
-    stdout: StdioCollector { onStreamFinished: root.amigaLoop = this.text.trim() !== "off" }
-  }
-
-  Process {
-    id: readAmigaMuteProc
-    command: ["cat", root.home + "/.local/state/omarchy/amiga/mute"]
-    running: root.opened && root.amigaActive()
-    stdout: StdioCollector { onStreamFinished: root.amigaMute = this.text.trim() === "on" }
+    id: amigaRead
+    command: [root.scriptPath("bin/select"),"--amiga-get"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        const options=this.text.trim().split(" ")
+        if (amigaApplyTimer.running || options.length !== 2) return
+        root.amigaLoop=options[0] === "1"
+        root.amigaMute=options[1] === "1"
+      }
+    }
   }
 
   // Live refresh: re-list when the open category's source dir changes (the
@@ -1594,8 +1607,8 @@ Item {
     if (key === Qt.Key_E) { if (!event.isAutoRepeat) root.toggleEnergySaver(); return true }
     if (key === Qt.Key_R) { if (!event.isAutoRepeat) root.toggleFreeze(); return true }
     if (key === Qt.Key_Q) { if (!event.isAutoRepeat) root.nextQuality(); return true }
-    if (root.amigaActive() && key === Qt.Key_L) { root.toggleAmigaLoop(); return true }
-    if (root.amigaActive() && key === Qt.Key_M) { root.toggleAmigaMute(); return true }
+    if (root.amigaActive() && key === Qt.Key_L) { if (!event.isAutoRepeat) root.toggleAmigaLoop(); return true }
+    if (root.amigaActive() && key === Qt.Key_M) { if (!event.isAutoRepeat) root.toggleAmigaMute(); return true }
     if (key === Qt.Key_Plus || key === Qt.Key_Equal || key === Qt.Key_Asterisk) {
       // Shift on + and - types another key on many layouts.
       root.stepFpsLimit(root.fpsStep * (key === Qt.Key_Asterisk || shift ? 2 : 1))

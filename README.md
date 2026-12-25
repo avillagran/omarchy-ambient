@@ -461,6 +461,17 @@ omarchy-ambient screensaver --get         # the selected one, or "text"
 omarchy-ambient screensaver --set text    # back to Omarchy's own
 ```
 
+### Amiga demos
+
+A demo that is the background starts over when the time it was measured to run is
+up, and plays muted. `L loop` and `M mute` in the background selector change that,
+or in `~/.config/omarchy/ambient/amiga.conf`:
+
+```sh
+loop=off    # let the demo run on instead of starting it over
+mute=off    # play its music, on one monitor
+```
+
 ### Behind windows
 
 ```sh

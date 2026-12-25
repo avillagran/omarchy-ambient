@@ -4027,6 +4027,21 @@ std::string quality_choice(const SelectorEnv& env) {
     return v == "high" || v == "medium" || v == "low" ? v : "auto";
 }
 
+// The Amiga demos' own options, loop and mute. Both are on unless the user's
+// amiga.conf says off, as in sources/amiga/source.conf.
+bool amiga_option(SelectorEnv& env, const std::string& key) {
+    return to_lower(conf_value(env, "amiga", key)) != "off";
+}
+
+// A demo that is the background starts again to take the new choice: the source
+// reads it once, when it starts.
+void set_amiga_option(SelectorEnv& env, const std::string& key, bool on) {
+    if (amiga_option(env, key) == on) return;
+    set_conf_value(env, "amiga", key, on ? "" : "off");
+    auto [source, choice] = split_first_ws(capture_cmd({env.ambient, "status"}));
+    if (source == "amiga") run_cmd({env.ambient, "start", source, trim(choice)});
+}
+
 void open_carousel(const SelectorEnv& env, const std::string& method = "toggle", const std::string& arg = "") {
     // Probe without `-q` (and capture stdout so version isn't printed):
     // `omarchy-shell -q` exits 0 even on "Target not found.", which would
@@ -4790,6 +4805,16 @@ void run_self_tests() {
     set_fps_limit(env, "neon-city", 20); // default_fps without source.conf is 20 -> removes key
     check_eq(*read_file_opt(env.config / "neon-city.conf"), "fps_note=keep\nresolution_hint=auto+3\n", "conf_preserves_other_keys");
 
+    // The Amiga demos' loop and mute are on until told otherwise, and leave the rest of the file alone
+    write_file_text(env.config / "amiga.conf", "# mine\non_battery=run\n");
+    env.clear_caches();
+    check_true(amiga_option(env, "loop") && amiga_option(env, "mute"), "amiga_options_default");
+    set_amiga_option(env, "mute", false);
+    check_true(amiga_option(env, "loop") && !amiga_option(env, "mute"), "amiga_mute_off");
+    check_eq(*read_file_opt(env.config / "amiga.conf"), "# mine\non_battery=run\nmute=off\n", "amiga_mute_stored");
+    set_amiga_option(env, "mute", true);
+    check_eq(*read_file_opt(env.config / "amiga.conf"), "# mine\non_battery=run\n", "amiga_mute_back");
+
     // Disjoint categories & --preview-list all --tuning 11-column TSV
     write_file_text(env.state_dir / "current/theme/backgrounds/1-tokyo.png", "png");
     write_file_text(env.parallax_dir / "fuji-mist.svg", "<svg><title>Fuji Mist</title><rect/></svg>");
@@ -5214,6 +5239,17 @@ void run_cli(SelectorEnv& env, std::vector<std::string> args) {
 
     if (args.size() == 1 && args[0] == "--quality-get") {
         std::cout << quality_choice(env) << '\n';
+        return;
+    }
+
+    if (args.size() == 3 && args[0] == "--amiga" && (args[1] == "loop" || args[1] == "mute") &&
+        (args[2] == "on" || args[2] == "off")) {
+        set_amiga_option(env, args[1], args[2] == "on");
+        return;
+    }
+
+    if (args.size() == 1 && args[0] == "--amiga-get") {
+        std::cout << (amiga_option(env, "loop") ? "1 " : "0 ") << (amiga_option(env, "mute") ? "1\n" : "0\n");
         return;
     }
 
