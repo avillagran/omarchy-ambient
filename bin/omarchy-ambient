@@ -4354,17 +4354,24 @@ intro_prepare() {
 intro_prepared_claim() {
   local at=
   read -r at 2>/dev/null <"$INTRO_PREPARED_FILE" || true
-  [[ $at =~ ^[0-9]+$ ]] && ((EPOCHSECONDS - at <= 15)) || remove_present "$INTRO_PREPARED_FILE"
+  if [[ -z $at && -e $INTRO_PREPARED_FILE ]]; then
+    # Somebody else is writing it this very moment.
+    read -rt 0.02 <> <(:) || true
+    read -r at 2>/dev/null <"$INTRO_PREPARED_FILE" || true
+  fi
+  [[ $at =~ ^[0-9]+$ ]] && ((EPOCHSECONDS - at <= 15)) || remove_present "$INTRO_PREPARED_FILE" "$VIDEO_SOCK"
   (set -C; printf '%s\n%s\n' "$EPOCHSECONDS" "$1" >"$INTRO_PREPARED_FILE") 2>/dev/null
 }
 
 # The clip of the login intro still to come for the current still, if any:
-# none once this session's was asked for, or with intros or animations off.
+# none once this session's was shown or let go by, or with intros or animations off.
 login_intro_pending() {
   local still=$1 sid clip
   [[ -f $still ]] && ! is_video_path "$still" && clip=$(find_theme_intro "$still") || return 1
   sid=$(session_id) || return 1
-  [[ ! -f $BOOT_INTRO_MARKER || $(<"$BOOT_INTRO_MARKER") != "$sid" ]] || return 1
+  # The shell writes its marker as it asks: a recent one says that it is about to.
+  [[ ! -f $BOOT_INTRO_MARKER || $(<"$BOOT_INTRO_MARKER") != "$sid" ]] ||
+    ((EPOCHSECONDS - $(stat -c %Y "$BOOT_INTRO_MARKER" 2>/dev/null || echo 0) <= 15)) || return 1
   [[ ! -f $LOGIN_INTRO_MARKER || $(<"$LOGIN_INTRO_MARKER") != "$sid" ]] || return 1
   [[ ${OMARCHY_AMBIENT_VIDEO_BACKEND:-auto} != mpv ]] && hypr_animations_enabled || return 1
   echo "$clip"
@@ -4463,12 +4470,21 @@ owe_intro_cmd() {
     fi
     rm -f "$VIDEO_SOCK"
     # A login intro is held on frame 1 behind the startup cover (login_intro_args).
+    # The shell has asked already, so nothing is prepared here: a start slower
+    # than the wait below, or a clip only the other engine plays, still plays.
     local intro_args=()
     if $is_boot; then
       if $hold; then how=socket
       elif [[ -f ${OMARCHY_PATH:-/usr/share/omarchy}/shell/startup-cover.qml ]]; then how=cover
       fi
-      [[ $vbin != */omarchy-ambient-vdirect ]] || login_intro_args
+      if [[ $vbin == */omarchy-ambient-vdirect ]]; then
+        login_intro_args
+        case $how in
+          socket) intro_args=("${intro_args[@]:1:2}") ;;
+          cover) intro_args=("${intro_args[@]:3:2}") ;;
+          *) intro_args=() ;;
+        esac
+      fi
     fi
     if $want_loop; then
       $is_boot || save_background video "$loop"

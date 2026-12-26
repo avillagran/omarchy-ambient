@@ -104,6 +104,15 @@ eventually test -S "$scratch/nocover.sock"
 assert "a cover that is not there yet is waited for" is nocover .held true
 nocover_at=${EPOCHREALTIME/./}
 
+start asked --once --hold-socket "$scratch/owed.sock"
+eventually test -S "$scratch/asked.sock"
+assert_eq "one that was not prepared answers show too" "$(tell asked '{"cmd":"show","hold":"socket"}' | jq -r .shown)" true
+assert "and is held as well" is asked .held true
+printf '{"cmd":"intro-play"}\n' | /usr/bin/socat -u - "UNIX-CONNECT:$scratch/owed.sock" 2>/dev/null
+assert "until the shell calls" moves asked
+tell asked '{"cmd":"quit"}' >/dev/null
+eventually ended asked
+
 start free --once --prepare --hold-socket "$scratch/owed.sock" --hold-cover "$scratch/startup-cover.sock"
 eventually test -S "$scratch/free.sock"
 tell free '{"cmd":"show","hold":"none"}' >/dev/null

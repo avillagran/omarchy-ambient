@@ -686,13 +686,13 @@ owed_systemd both
 # shim precedes /usr/bin/owe in PATH, restore must NOT touch
 # background-intro.session-id or play the intro prematurely behind the cover.
 export HYPRLAND_INSTANCE_SIGNATURE="boot_session_test_1"
-rm -f "$boot_marker" "$login_marker" "$XDG_RUNTIME_DIR/omarchy-ambient/intro-claimed" "$runs"
+rm -f "$intro_marker" "$login_marker" "$XDG_RUNTIME_DIR/omarchy-ambient/intro-claimed" "$runs"
 "$AMBIENT" owe-takeover on
 assert "owe-takeover writes tagged environment.d PATH shim" grep -qF "# omarchy-ambient-owe-shim" "$XDG_CONFIG_HOME/environment.d/50-omarchy-ambient.conf"
-rm -f "$boot_marker" "$login_marker" "$runs"
+rm -f "$intro_marker" "$login_marker" "$runs"
 ln -sfn "$login_theme/tide.png" "$link"
 PATH="$HOME/.local/bin:$PATH" "$AMBIENT" restore
-assert "delegated restore leaves background-intro.session-id untouched for BackgroundIntro.qml" test ! -e "$boot_marker"
+assert "delegated restore leaves background-intro.session-id untouched for BackgroundIntro.qml" test ! -e "$intro_marker"
 assert "delegated restore does not play still intro early behind startup-cover.qml" bash -c "! grep -q -- '--unit=omarchy-ambient-intro' '$runs'"
 PATH="$HOME/.local/bin:$PATH" "$AMBIENT" _owe intro --start first-frame "$login_theme/intros/tide.mp4"
 assert_eq "boot intro records LOGIN_INTRO_MARKER so restore will not replay it" "$(cat "$login_marker" 2>/dev/null)" "$HYPRLAND_INSTANCE_SIGNATURE"
@@ -778,7 +778,8 @@ new_login prep-4
 shell_env "$AMBIENT" restore
 cp "$tide" "$login_theme/intros/other.mp4"
 assert_eq "another clip than the prepared one" "$(ask --hold --print-shown "$login_theme/intros/other.mp4")" shown
-assert "gets a player of its own" bash -c "[[ \$(tail -n 1 '$runs') == *--prepare*/other.mp4 ]]"
+assert "gets a player of its own, which waits for nobody to ask" \
+  bash -c "[[ \$(tail -n 1 '$runs') == *' --hold-socket $XDG_RUNTIME_DIR/owe/owed.sock '*/other.mp4 && \$(tail -n 1 '$runs') != *--prepare* ]]"
 rm -f "$login_theme/intros/other.mp4"
 
 new_login prep-5
@@ -793,6 +794,7 @@ shell_env "$AMBIENT" restore
 stub systemd-run "$player"
 assert_eq "a player that died before being asked" "$(ask --hold --print-shown "$tide")" shown
 assert_eq "is started again" "$(units)" 2
+assert "to play even if nothing more is said to it" bash -c "[[ \$(tail -n 1 '$runs') != *--prepare* ]]"
 
 new_login prep-7
 printf '%s\n%s\n' "$((EPOCHSECONDS - 60))" "$tide" >"$prepared"
@@ -817,6 +819,18 @@ printf 'source=video\nchoice=%s\n' "$login_theme/loops/tide.mp4" >"$XDG_CONFIG_H
 shell_env "$AMBIENT" restore
 assert "a saved theme loop is prepared with its intro before it" \
   bash -c "grep -q -- 'OMARCHY_AMBIENT_INTRO=$tide .*OMARCHY_AMBIENT_INTRO_ARGS=--prepare --hold-socket' '$runs' && [[ \$(sed -n 2p '$prepared') == '$tide' ]]"
+new_login prep-11
+printf 'source=video\nchoice=%s\n' "$login_theme/loops/tide.mp4" >"$XDG_CONFIG_HOME/omarchy/ambient/background.conf"
+echo prep-11 >"$intro_marker"
+shell_env "$AMBIENT" restore
+assert "also when the shell is already on its way to ask" grep -q -- "OMARCHY_AMBIENT_INTRO=$tide " "$runs"
+new_login prep-12
+printf 'source=video\nchoice=%s\n' "$login_theme/loops/tide.mp4" >"$XDG_CONFIG_HOME/omarchy/ambient/background.conf"
+echo prep-12 >"$intro_marker"; touch -d '1 minute ago' "$intro_marker"
+shell_env "$AMBIENT" restore
+assert "but in a session long started the loop comes at once" \
+  bash -c "grep -q -- 'supervise video $login_theme/loops/tide.mp4' '$runs' && ! grep -q -- 'OMARCHY_AMBIENT_INTRO=$tide ' '$runs'"
+rm -f "$intro_marker"
 end_video
 rm -f "$prepared" "$XDG_CONFIG_HOME/omarchy/ambient/background.conf" "$scratch/stubs/omarchy-theme-bg-boot-intro"
 unset OMARCHY_AMBIENT_VDIRECT_BIN
