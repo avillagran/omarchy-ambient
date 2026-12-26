@@ -830,6 +830,35 @@ echo prep-12 >"$intro_marker"; touch -d '1 minute ago' "$intro_marker"
 shell_env "$AMBIENT" restore
 assert "but in a session long started the loop comes at once" \
   bash -c "grep -q -- 'supervise video $login_theme/loops/tide.mp4' '$runs' && ! grep -q -- 'OMARCHY_AMBIENT_INTRO=$tide ' '$runs'"
+
+# A login that had no intro to show, and later a background that has one,
+# which Omarchy's shell asks for without --refresh when nothing prepared it.
+new_login later-1
+echo later-1 >"$intro_marker"; touch -d '1 minute ago' "$intro_marker"
+OMARCHY_PATH=$scratch/omarchy46 ask "$tide"
+assert "a background chosen after the login is not held for a cover long gone" \
+  bash -c "[[ \$(tail -n 1 '$runs') == *$tide* && \$(tail -n 1 '$runs') != *--hold-* ]]"
+assert "nor told to wait for one" bash -c "! grep -q 'cover\|socket' '$videolog'"
+
+# The shell's call has marked the login and is starting the saved loop when
+# restore comes by.
+new_login prep-13
+printf 'source=video\nchoice=%s\n' "$login_theme/loops/tide.mp4" >"$XDG_CONFIG_HOME/omarchy/ambient/background.conf"
+echo prep-13 >"$login_marker"; printf '%s\n%s\n' "$EPOCHSECONDS" "$tide" >"$prepared"
+shell_env "$AMBIENT" restore
+assert "restore does not start the loop again without its intro" test ! -s "$runs"
+
+new_login prep-14
+printf 'source=video\nchoice=%s\n' "$login_theme/loops/tide.mp4" >"$XDG_CONFIG_HOME/omarchy/ambient/background.conf"
+shell_env "$AMBIENT" restore
+eventually test -S "$rundir/video.sock"
+cp "$scratch/stubs/systemctl" "$scratch/systemctl.was"
+stub systemctl '[[ $* == *"is-active omarchy-ambient"* ]]'
+cp "$tide" "$login_theme/intros/other.mp4"
+ask --hold "$login_theme/intros/other.mp4"
+assert "a saved loop waiting off screen shows even if another clip is asked for" grep -q '"cmd":"show"' "$videolog"
+rm -f "$login_theme/intros/other.mp4"
+cp "$scratch/systemctl.was" "$scratch/stubs/systemctl"
 rm -f "$intro_marker"
 end_video
 rm -f "$prepared" "$XDG_CONFIG_HOME/omarchy/ambient/background.conf" "$scratch/stubs/omarchy-theme-bg-boot-intro"

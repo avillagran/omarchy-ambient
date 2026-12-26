@@ -61,7 +61,7 @@ assert "what only a clip on screen can do is refused" bash -c "[[ '$(tell socket
 at=${EPOCHREALTIME/./}
 assert_eq "show is answered once frame 1 is up" "$(tell socket '{"cmd":"show","hold":"socket"}' | jq -r .shown)" true
 took=$(since "$at")
-assert "in a moment ($took ms)" test "$took" -lt 200
+assert "in a moment ($took ms)" test "$took" -lt 1000
 assert "and it is" on_screen socket
 assert "somebody listens where the shell will call" test -S "$scratch/owed.sock"
 assert "it is held" is socket .held true

@@ -21,7 +21,7 @@
 # somebody is there, to play the clip, and every 50 ms how it goes. bash reads a
 # script as it runs it: answered here, those calls never read the rest of this
 # file. Whatever is not exactly that goes on below.
-intro_tried=false
+intro_tried=${OMARCHY_AMBIENT_INTRO_TRIED:-false}
 if [[ $1 == _owe && $2 == @(status|intro|render-status) ]]; then
   intro_run=${XDG_RUNTIME_DIR:-/run/user/$UID}/omarchy-ambient
   if [[ $2 == render-status ]]; then
@@ -3079,6 +3079,8 @@ restore_background() {
       return 0
     fi
     choice=$(background_choice)
+    # The shell's own call is starting it, with its intro, this very moment.
+    ! intro_prepared_fresh || return 0
     # A saved theme loop comes after its intro, from the same program.
     if [[ $id == video ]] && loop=$(find_theme_loop "$target") && [[ $choice == "$loop" ]] &&
       intro=$(login_intro_pending "$target") && video_direct_bin unproven >/dev/null; then
@@ -3088,7 +3090,7 @@ restore_background() {
       load_hyprland_plugin >/dev/null 2>&1 || true
       login_intro_args
       rm -f "$VIDEO_SOCK"
-      start_unit video "$loop" "" "$intro"
+      start_unit video "$loop" "" "$intro" || rm -f "$INTRO_PREPARED_FILE"
       return 0
     fi
     start_unit "$id" "$choice"
@@ -4350,17 +4352,25 @@ intro_prepare() {
   return 1
 }
 
+intro_prepared_fresh() {
+  local at=
+  read -r at 2>/dev/null <"$INTRO_PREPARED_FILE" || return 1
+  [[ $at =~ ^[0-9]+$ ]] && ((EPOCHSECONDS - at <= 15))
+}
+
 # Fails while another one, made at most 15 s ago, still stands.
 intro_prepared_claim() {
-  local at=
-  read -r at 2>/dev/null <"$INTRO_PREPARED_FILE" || true
-  if [[ -z $at && -e $INTRO_PREPARED_FILE ]]; then
-    # Somebody else is writing it this very moment.
-    read -rt 0.02 <> <(:) || true
-    read -r at 2>/dev/null <"$INTRO_PREPARED_FILE" || true
-  fi
-  [[ $at =~ ^[0-9]+$ ]] && ((EPOCHSECONDS - at <= 15)) || remove_present "$INTRO_PREPARED_FILE" "$VIDEO_SOCK"
+  # An empty one is being written this very moment.
+  [[ ! -e $INTRO_PREPARED_FILE || -s $INTRO_PREPARED_FILE ]] || read -rt 0.02 <> <(:) || true
+  intro_prepared_fresh || remove_present "$INTRO_PREPARED_FILE" "$VIDEO_SOCK"
   (set -C; printf '%s\n%s\n' "$EPOCHSECONDS" "$1" >"$INTRO_PREPARED_FILE") 2>/dev/null
+}
+
+# Omarchy's script writes the session it asks for an intro in, and asks within
+# five seconds: true when it did that for this session <sid> longer ago.
+login_intro_over() {
+  [[ -f $BOOT_INTRO_MARKER && $(<"$BOOT_INTRO_MARKER") == "$1" ]] &&
+    ((EPOCHSECONDS - $(stat -c %Y "$BOOT_INTRO_MARKER" 2>/dev/null || echo 0) > 15))
 }
 
 # The clip of the login intro still to come for the current still, if any:
@@ -4369,11 +4379,9 @@ login_intro_pending() {
   local still=$1 sid clip
   [[ -f $still ]] && ! is_video_path "$still" && clip=$(find_theme_intro "$still") || return 1
   sid=$(session_id) || return 1
-  # The shell writes its marker as it asks: a recent one says that it is about to.
-  [[ ! -f $BOOT_INTRO_MARKER || $(<"$BOOT_INTRO_MARKER") != "$sid" ]] ||
-    ((EPOCHSECONDS - $(stat -c %Y "$BOOT_INTRO_MARKER" 2>/dev/null || echo 0) <= 15)) || return 1
+  ! login_intro_over "$sid" || return 1
   [[ ! -f $LOGIN_INTRO_MARKER || $(<"$LOGIN_INTRO_MARKER") != "$sid" ]] || return 1
-  [[ ${OMARCHY_AMBIENT_VIDEO_BACKEND:-auto} != mpv ]] && hypr_animations_enabled || return 1
+  [[ ${OMARCHY_AMBIENT_VIDEO_BACKEND:-auto} != mpv ]] && command -v socat >/dev/null && hypr_animations_enabled || return 1
   echo "$clip"
 }
 
@@ -4418,13 +4426,20 @@ owe_intro_cmd() {
     local is_boot=false cur_sid=
     if ! $refresh; then
       cur_sid=$(session_id 2>/dev/null || true)
-      if [[ -z $cur_sid || ! -f $LOGIN_INTRO_MARKER || $(<"$LOGIN_INTRO_MARKER") != "$cur_sid" ]]; then
+      # A background chosen later on comes the same way when nothing prepared it.
+      if [[ -z $cur_sid || ! -f $LOGIN_INTRO_MARKER || $(<"$LOGIN_INTRO_MARKER") != "$cur_sid" ]] &&
+        ! login_intro_over "$cur_sid"; then
         is_boot=true
       fi
     fi
     # 1) On boot/login (`omarchy-theme-bg-boot-intro`), never clobber an
     #    already-running saved live background (GL/SVG/TTFX/Web).
     if $is_boot && systemctl --user -q is-active "$UNIT" 2>/dev/null; then
+      # A saved loop that is still off screen, waiting to be shown, is.
+      if [[ -f $INTRO_PREPARED_FILE ]]; then
+        wait_vdirect_first_frame "$($hold && echo socket || echo none)" || true
+        login_intro_shown "$video"
+      fi
       $print_shown && echo shown
       return 0
     fi
@@ -4440,7 +4455,7 @@ owe_intro_cmd() {
     if $is_boot && ! $intro_tried; then
       # restore got here first, just now: its player is the one to show.
       ensure_dir "$RUN_DIR"
-      intro_prepared_claim "$video" || exec "$self" _owe intro "${asked[@]}"
+      intro_prepared_claim "$video" || OMARCHY_AMBIENT_INTRO_TRIED=true exec "$self" _owe intro "${asked[@]}"
     fi
     stop_active_intro
     load_hyprland_plugin >/dev/null 2>&1 || true
