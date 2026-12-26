@@ -685,6 +685,7 @@ owed_systemd both
 # omarchy-theme-bg-boot-intro and startup-cover.qml: when the reversible owe
 # shim precedes /usr/bin/owe in PATH, restore must NOT touch
 # background-intro.session-id or play the intro prematurely behind the cover.
+stub omarchy-theme-bg-boot-intro 'exit 0'
 export HYPRLAND_INSTANCE_SIGNATURE="boot_session_test_1"
 rm -f "$intro_marker" "$login_marker" "$XDG_RUNTIME_DIR/omarchy-ambient/intro-claimed" "$runs"
 "$AMBIENT" owe-takeover on
@@ -720,7 +721,6 @@ while True:
     client.close()
 PY
 stub socat 'exec /usr/bin/socat "$@"'
-stub omarchy-theme-bg-boot-intro 'exit 0'
 stub omarchy-ambient-vdirect "exit 0"
 export OMARCHY_AMBIENT_VDIRECT_BIN=$scratch/stubs/omarchy-ambient-vdirect
 rundir=$XDG_RUNTIME_DIR/omarchy-ambient videolog=$scratch/video.calls prepared=$XDG_RUNTIME_DIR/omarchy-ambient/intro-prepared
