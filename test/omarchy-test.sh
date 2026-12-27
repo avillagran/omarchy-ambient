@@ -164,6 +164,27 @@ assert_eq "omarchy install still installs" "$("$AMBIENT" omarchy status)" "menu=
 "$AMBIENT" omarchy uninstall >/dev/null 2>&1
 assert_eq "omarchy uninstall still removes" "$("$AMBIENT" installed)" "menu=no idle=no"
 
+# install.sh copies the selector instead of linking it. Its plugin brings the
+# saved scene back each time the shell starts, so remove turns that one off
+# too, leaves its files to install.sh, and install turns it on again.
+# This machine may have the real commands.
+stub omarchy-plugin-enable 'omarchy plugin enable "$@"'
+stub omarchy-plugin-disable 'omarchy plugin disable "$@"'
+copy=$XDG_CONFIG_HOME/omarchy/plugins/avillagran.ambient-selector
+mkdir -p "$copy"
+echo '{"id":"avillagran.ambient-selector"}' >"$copy/manifest.json"
+omarchy plugin list --json >/dev/null; omarchy plugin enable avillagran.ambient-selector
+"$AMBIENT" remove >/dev/null 2>&1
+assert_eq "remove turns a copied selector off" "$(enabled avillagran.ambient-selector)" "false"
+assert "and leaves its files" test -f "$copy/manifest.json"
+"$AMBIENT" install >/dev/null 2>&1
+assert_eq "install turns it on again" "$(enabled avillagran.ambient-selector)" "true"
+"$AMBIENT" remove >/dev/null 2>&1
+"$AMBIENT" selector enable >/dev/null 2>&1
+assert_eq "and so does opening it" "$(enabled avillagran.ambient-selector)" "true"
+"$AMBIENT" remove >/dev/null 2>&1
+rm -rf "$copy"
+
 # Coming from omarchy-bg-live: its settings, downloads, menu rows and idle
 # clone.
 legacy_plugin=$XDG_CONFIG_HOME/omarchy/plugins/omarchy-bg-live.idle

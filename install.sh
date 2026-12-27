@@ -299,11 +299,12 @@ uninstall() {
       if $ambient_stays; then
         OMARCHY_AMBIENT_KEEP_OWE_TAKEOVER=1 "$bindir/omarchy-ambient" remove >/dev/null 2>&1 || true
       else
-        "$bindir/omarchy-ambient" remove >/dev/null 2>&1 || true
+        OMARCHY_AMBIENT_KEEP_BACKGROUND=1 "$bindir/omarchy-ambient" remove >/dev/null 2>&1 || true
       fi
     else
       rebuild_menu=true
-      $ambient_stays || "$bindir/omarchy-ambient" owe-takeover off >/dev/null 2>&1 || true
+      $ambient_stays ||
+        OMARCHY_AMBIENT_KEEP_BACKGROUND=1 "$bindir/omarchy-ambient" owe-takeover off >/dev/null 2>&1 || true
     fi
   fi
   plugin disable "$plugin_id" >/dev/null 2>&1 || true

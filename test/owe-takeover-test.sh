@@ -153,6 +153,40 @@ assert "and forgets it" test ! -e "$XDG_CONFIG_HOME/omarchy/ambient/background.c
 assert "and hands OWE back" test ! -e "$marker" -a ! -e "$dropin" -a ! -e "$bg_path"
 assert "which runs again" owed_active
 
+# The selector plugin runs `restore` each time the shell starts: a scene left
+# saved after OWE is handed back would come up over it and stop it again.
+saved_bg=$XDG_CONFIG_HOME/omarchy/ambient/background.conf
+printf 'source=fake\nchoice=mychoice\n' >"$saved_bg"
+owed_systemd both
+"$AMBIENT" enable
+"$AMBIENT" owe-takeover off
+assert "owe-takeover off brings owed back" owed_active
+assert "and forgets the live background, as disable does" test ! -e "$saved_bg"
+reset_calls
+"$AMBIENT" restore
+assert "so the next shell start brings no scene over OWE" bash -c "! grep -q supervise '$HOME/systemd-run.calls'"
+assert "and leaves owed running" owed_active
+# Beside OWE, a scene picked afterwards still comes back at login.
+printf 'source=fake\nchoice=mychoice\n' >"$saved_bg"
+"$AMBIENT" owe-takeover off
+assert "off with nothing taken over keeps the saved scene" grep -qx 'source=fake' "$saved_bg"
+reset_calls
+"$AMBIENT" restore
+assert "and restore starts it" grep -q 'supervise fake mychoice' "$HOME/systemd-run.calls"
+# An uninstall that hands OWE back leaves the user's choice to its caller.
+"$AMBIENT" owe-takeover on
+OMARCHY_AMBIENT_KEEP_BACKGROUND=1 "$AMBIENT" owe-takeover off
+assert "an uninstall keeps the saved scene" grep -qx 'source=fake' "$saved_bg"
+"$AMBIENT" owe-takeover on
+OMARCHY_AMBIENT_KEEP_BACKGROUND=1 "$AMBIENT" remove >/dev/null 2>&1
+assert "through remove as well" grep -qx 'source=fake' "$saved_bg"
+# The selector turns its plugin on again when it is opened, so with remove
+# alone a scene left saved would be back over OWE without being picked.
+"$AMBIENT" owe-takeover on
+"$AMBIENT" remove >/dev/null 2>&1
+assert "remove brings owed back" owed_active
+assert "and forgets the live background" test ! -e "$saved_bg"
+
 # ------------------------------------------------------------ _on-bg-change
 cat >"$scratch/stubs/mock-video" <<'EOF'
 #!/bin/bash

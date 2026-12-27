@@ -3394,6 +3394,19 @@ owe_restore() {
   return 0
 }
 
+# Handing OWE back forgets the live background too, as disable and remove do:
+# the selector's plugin restores a saved one each time the shell starts, over
+# owed. Beside an OWE that was never replaced, it stays. (install.sh
+# --uninstall takes that plugin away, and sorts the saved choices itself.)
+owe_hand_back() {
+  local replaced=false
+  [[ ! -f $OWE_TAKEOVER_MARKER ]] || replaced=true
+  owe_restore
+  if $replaced && [[ ${OMARCHY_AMBIENT_KEEP_BACKGROUND:-} != 1 ]]; then
+    clear_background
+  fi
+}
+
 owe_takeover_status() {
   local prior=
   if [[ -f $OWE_TAKEOVER_MARKER ]]; then
@@ -4081,7 +4094,7 @@ omarchy_install() {
   [[ -f $OWE_TAKEOVER_MARKER ]] && echo "owe: replaced by omarchy-ambient, in all of Omarchy from your next login; remove brings it back"
   # The shutdown outro goes on from this program, not from a copy that went.
   grep -qxF 'enabled=yes' "$OUTRO_CONF" 2>/dev/null && outro_shim_install
-  if [[ -f $selector_dir/manifest.json ]]; then
+  if [[ -f $selector_dir/manifest.json ]] || selector_copied; then
     ( selector_enable ) || true
   fi
   return 0
@@ -4093,13 +4106,18 @@ omarchy_uninstall() {
   uninstall_idle
   rm -f "$LAUNCHER"
   rmdir "${LAUNCHER%/*}" 2>/dev/null
-  # A copy install.sh made is no link, and its uninstall takes it away.
-  [[ -L $SELECTOR_LINK && $(readlink "$SELECTOR_LINK") == "$selector_dir" ]] && selector_disable
+  # Its plugin would bring a saved background back over OWE. A copy
+  # install.sh made is only turned off: its uninstall takes the files away.
+  if selector_copied || [[ -L $SELECTOR_LINK && $(readlink "$SELECTOR_LINK") == "$selector_dir" ]]; then
+    selector_disable
+  fi
   # OWE draws the background again; a live one of Ambient's would cover it.
   # (install.sh --uninstall keeps the takeover when an omarchy-ambient stays.)
   if [[ ${OMARCHY_AMBIENT_KEEP_OWE_TAKEOVER:-} != 1 ]]; then
     systemctl --user -q is-active "$UNIT" 2>/dev/null && systemctl --user stop "$UNIT" 2>/dev/null
     owe_restore
+    # Opening the selector later turns its plugin on again.
+    [[ ${OMARCHY_AMBIENT_KEEP_BACKGROUND:-} == 1 ]] || clear_background
   fi
   echo "removed; Omarchy's own menu and idle service are back"
 }
@@ -4216,10 +4234,14 @@ plugin() {
   fi
 }
 
+# A copy, as install.sh makes, in place of the link.
+selector_copied() { [[ ! -L $SELECTOR_LINK && -f $SELECTOR_LINK/manifest.json ]]; }
+
 selector_enable() {
   local _
   export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
-  [[ -f $selector_dir/manifest.json ]] || fail "The selector is not installed with this omarchy-ambient"
+  [[ -f $selector_dir/manifest.json ]] || selector_copied ||
+    fail "The selector is not installed with this omarchy-ambient"
   if [[ -e $SELECTOR_LINK && ! -L $SELECTOR_LINK ]]; then
     # A copy installed by hand, by install.sh say, stays in charge.
     if [[ $root == /usr && -e ${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-ambient/selector/copied-ambient ]]; then
@@ -5149,7 +5171,7 @@ case $1 in
   owe-takeover)
     case ${2:-status} in
       on) owe_takeover ;;
-      off) owe_restore ;;
+      off) owe_hand_back ;;
       status) owe_takeover_status ;;
       *) echo "Usage: omarchy-ambient owe-takeover [on|off|status]" >&2; exit 1 ;;
     esac

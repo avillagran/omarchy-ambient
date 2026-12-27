@@ -60,7 +60,8 @@ assert "the selector command is on the path" test -x "$HOME/.local/bin/omarchy-a
 assert "the selector wrapper runs the native binary without Python" bash -c "grep -q 'omarchy-ambient-selector' '$HOME/.local/bin/omarchy-ambient-select' && ! grep -q 'python' '$HOME/.local/bin/omarchy-ambient-select'"
 assert "a shell on this version needs no restart" test ! -e "$HOME/selector-restarts"
 assert_eq "the old name is an alias" "$(readlink "$HOME/.local/bin/omarchy-ambient-background-select")" omarchy-ambient-select
-assert_eq "it waits for the shell to know the plugin" "$(cat "$scratch/tries")" 3
+# The third try is taken; the fourth is `omarchy-ambient install`, which leaves it on.
+assert_eq "it waits for the shell to know the plugin" "$(cat "$scratch/tries")" 4
 assert "no per-scene battery setting is written" test ! -e "$XDG_CONFIG_HOME/omarchy/ambient/demo.conf"
 assert "Super+Ctrl+Space is bound" grep -q 'o.bind("SUPER + CTRL + SPACE"' "$shortcut"
 assert "to the selector" grep -q 'avillagran.ambient-selector toggleBackgrounds' "$shortcut"
@@ -360,6 +361,8 @@ export OMARCHY_AMBIENT_PACKAGE=
 owed_systemd both
 assert "it installs for a menu that was already there" bash "$install_sh"
 rm -f "$data/selector/added-menu"
+# A scene of the user's own, chosen: handing OWE back must not lose the choice.
+printf 'source=my-own\n' >"$XDG_CONFIG_HOME/omarchy/ambient/background.conf"
 # Right after an install the models are still being made.
 made=${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-ambient-qml
 mkdir -p "$made"
@@ -374,6 +377,8 @@ assert "it uninstalls without removing the menu rows" bash "$install_sh" --unins
 assert "with the models still in the making" test ! -e "$made"
 wait $!
 assert "and still hands OWE back" handed_back
+assert "with the user's own choice of background kept" grep -qx 'source=my-own' "$XDG_CONFIG_HOME/omarchy/ambient/background.conf"
+rm -f "$XDG_CONFIG_HOME/omarchy/ambient/background.conf"
 
 owed_systemd both
 assert "it installs again" bash "$install_sh"
