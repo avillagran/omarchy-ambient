@@ -385,6 +385,7 @@ assert "it installs again" bash "$install_sh"
 rm -f "$HOME/.local/bin/omarchy-ambient"
 assert "it uninstalls with the command already gone" bash "$install_sh" --uninstall
 assert "and hands OWE back by itself" handed_back
+assert "with nothing left ahead of it in the session's PATH" test ! -e "$XDG_CONFIG_HOME/environment.d/50-omarchy-ambient.conf" -a ! -e "$XDG_CONFIG_HOME/uwsm/env.d/50-omarchy-ambient"
 
 # A marker that says nothing readable still means owed was replaced: it runs
 # again, as omarchy-ambient's own owe-takeover off would do.

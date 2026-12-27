@@ -724,6 +724,15 @@ export HYPRLAND_INSTANCE_SIGNATURE="boot_session_test_1"
 rm -f "$intro_marker" "$login_marker" "$XDG_RUNTIME_DIR/omarchy-ambient/intro-claimed" "$runs"
 "$AMBIENT" owe-takeover on
 assert "owe-takeover writes tagged environment.d PATH shim" grep -qF "# omarchy-ambient-owe-shim" "$XDG_CONFIG_HOME/environment.d/50-omarchy-ambient.conf"
+# uwsm starts Omarchy's session with the login's PATH, not environment.d's, and
+# Omarchy lists ~/.local/bin last there: /usr/bin/owe would answer the shell.
+uwsm_env=$XDG_CONFIG_HOME/uwsm/env.d/50-omarchy-ambient
+session_owe() { PATH=$scratch/usr-bin:/usr/bin:$HOME/.local/bin sh -c '[ ! -f "$1" ] || . "$1"; command -v owe' sh "$uwsm_env"; }
+mkdir -p "$scratch/usr-bin"; printf '#!/bin/sh\n' >"$scratch/usr-bin/owe"; chmod +x "$scratch/usr-bin/owe"
+assert_eq "a session uwsm starts finds the shim before OWE" "$(session_owe)" "$HOME/.local/bin/owe"
+mv "$marker" "$marker.away"
+assert_eq "but only while OWE is replaced" "$(session_owe)" "$scratch/usr-bin/owe"
+mv "$marker.away" "$marker"
 rm -f "$intro_marker" "$login_marker" "$runs"
 ln -sfn "$login_theme/tide.png" "$link"
 PATH="$HOME/.local/bin:$PATH" "$AMBIENT" restore
@@ -919,6 +928,12 @@ rm -f "$sig"
 assert "restore records the background it found" test -s "$sig"
 "$AMBIENT" owe-takeover off
 assert "owe-takeover off removes tagged environment.d PATH shim" test ! -e "$XDG_CONFIG_HOME/environment.d/50-omarchy-ambient.conf"
+assert "and uwsm's" test ! -e "$uwsm_env"
+echo '# mine' >"$uwsm_env"
+"$AMBIENT" owe-takeover on
+"$AMBIENT" owe-takeover off
+assert_eq "one of the user's by that name is left alone" "$(cat "$uwsm_env")" "# mine"
+rm -f "$uwsm_env"
 unset HYPRLAND_INSTANCE_SIGNATURE
 
 # Opt-in reverse-intro shutdown/reboot outro (`omarchy-ambient outro on|off|status|speed`)

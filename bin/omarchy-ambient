@@ -3318,6 +3318,7 @@ owe_takeover() {
 OWE_SHIM=${OMARCHY_AMBIENT_OWE_SHIM_PATH:-$HOME/.local/bin/owe}
 OWE_SHIM_TAG="# omarchy-ambient-owe-shim"
 OWE_ENV_D=${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/50-omarchy-ambient.conf
+OWE_UWSM_D=${XDG_CONFIG_HOME:-$HOME/.config}/uwsm/env.d/50-omarchy-ambient
 
 # Install a reversible ~/.local/bin/owe shim while Ambient has the takeover,
 # routing 1:1 owe CLI calls to omarchy-ambient without touching /usr/bin/owe.
@@ -3346,15 +3347,23 @@ EOF
   if [[ ! -e $OWE_ENV_D ]] || grep -qF "$OWE_SHIM_TAG" "$OWE_ENV_D" 2>/dev/null; then
     write_if_changed "$OWE_ENV_D" "$(printf '%s\nPATH=%s:${PATH}' "$OWE_SHIM_TAG" "${OWE_SHIM%/*}")" || true
   fi
+  # uwsm, which starts Omarchy's session, puts the login's PATH in place of that
+  # one, and there ~/.local/bin may come after /usr/bin: it reads this instead.
+  if [[ ! -e $OWE_UWSM_D ]] || grep -qF "$OWE_SHIM_TAG" "$OWE_UWSM_D" 2>/dev/null; then
+    write_if_changed "$OWE_UWSM_D" "$(printf '%s\nif [ -f "%s" ]; then export PATH="%s:$PATH"; fi' "$OWE_SHIM_TAG" "$OWE_TAKEOVER_MARKER" "${OWE_SHIM%/*}")" || true
+  fi
 }
 
 owe_shim_remove() {
   if [[ -f $OWE_SHIM ]] && grep -qF "$OWE_SHIM_TAG" "$OWE_SHIM" 2>/dev/null; then
     rm -f "$OWE_SHIM"
   fi
-  if [[ -f $OWE_ENV_D ]] && grep -qF "$OWE_SHIM_TAG" "$OWE_ENV_D" 2>/dev/null; then
-    rm -f "$OWE_ENV_D"
-  fi
+  local f
+  for f in "$OWE_ENV_D" "$OWE_UWSM_D"; do
+    if [[ -f $f ]] && grep -qF "$OWE_SHIM_TAG" "$f" 2>/dev/null; then
+      rm -f "$f"
+    fi
+  done
 }
 
 owe_restore() {

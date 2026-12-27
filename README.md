@@ -349,6 +349,9 @@ omarchy-ambient outro speed 2.0   # adjust playback speed (0.5..4.0)
 omarchy-ambient outro off         # disable and remove the shim
 ```
 
+With the package it also needs the optional line for the shortcuts in `~/.config/hypr/hyprland.lua`
+(see [As a system package](#as-a-system-package)): that is what lets the Omarchy menu find it.
+
 ![omarchy-ambient v0.8.0 Performance Breakthrough](docs/benchmarks/v080-evolution-deck.png)
 
 ![Omarchy Mac Lab 10-Model Apple Silicon Matrix](docs/benchmarks/v080-maclab-10models.png)

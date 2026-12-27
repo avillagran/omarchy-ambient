@@ -225,9 +225,12 @@ owe_handback() {
   fi
   rm -f "$run/owe-replacing" "$run/owe-handoff" "$run/owe-stopped" "$run/bg-expect" "$run/hotswap-expect" "$run/bg-link-sig" "$run/intro-hold"
   local owe_shim=${OMARCHY_AMBIENT_OWE_SHIM_PATH:-$HOME/.local/bin/owe}
-  if [[ -f $owe_shim ]] && grep -qF "# omarchy-ambient-owe-shim" "$owe_shim" 2>/dev/null; then
-    rm -f "$owe_shim"
-  fi
+  local file
+  for file in "$owe_shim" "$config/environment.d/50-omarchy-ambient.conf" "$config/uwsm/env.d/50-omarchy-ambient"; do
+    if [[ -f $file ]] && grep -qF "# omarchy-ambient-owe-shim" "$file" 2>/dev/null; then
+      rm -f "$file"
+    fi
+  done
   [[ -e $marker || -e $dropin || -e $units/omarchy-ambient-bg.path || -e $units/omarchy-ambient-bg.service || -e $units/omarchy-ambient-restore.service || -e $login_intro_marker ]] || return 0
   systemctl --user disable --now omarchy-ambient-bg.path >/dev/null 2>&1 || true
   systemctl --user stop omarchy-ambient-bg.service omarchy-ambient-intro.service >/dev/null 2>&1 || true
