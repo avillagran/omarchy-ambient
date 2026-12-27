@@ -128,6 +128,16 @@ assert_eq "Appearance > Background > Theme has its icon" "$(row appearance.backg
 assert_eq "Screensaver lives directly under Appearance (not Branding)" "$(row appearance.screensaver.live-scenes label)" "ASCII & Live Scenes"
 assert_eq "Appearance > Screensaver has its icon" "$(row appearance.screensaver icon)" "󱄄"
 assert_eq "Appearance > Screensaver > Selector exists" "$(row appearance.screensaver.live-selector label)" "Selector"
+assert_eq "with no list of Omarchy's own the row names none" "$(row appearance.screensaver provider)" ""
+# The menu merges the rows by id, and one here with no provider takes the
+# stock one away: the list of Omarchy's own screensavers came up empty.
+cp "$OMARCHY_PATH/default/omarchy/omarchy-menu.jsonc" "$scratch/stock-menu"
+sed -i '1a\  "appearance.screensaver": {"label":"Screensaver","provider":"screensavers"},' "$OMARCHY_PATH/default/omarchy/omarchy-menu.jsonc"
+"$AMBIENT" install >/dev/null 2>&1
+assert_eq "Omarchy's own list of screensavers stays in the menu" "$(row appearance.screensaver provider)" "screensavers"
+assert_eq "with Ambient's rows beside it" "$(row appearance.screensaver.live-selector label)" "Selector"
+cp "$scratch/stock-menu" "$OMARCHY_PATH/default/omarchy/omarchy-menu.jsonc"
+"$AMBIENT" install >/dev/null 2>&1
 "$AMBIENT" remove >/dev/null 2>&1
 
 # An Omarchy that does it all itself.

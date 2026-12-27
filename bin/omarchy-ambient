@@ -3896,6 +3896,11 @@ menu_has() {
   grep -q "^[[:space:]]*\"$1\"[[:space:]]*:" "$(omarchy_menu)" 2>/dev/null
 }
 
+# What fills a stock row's submenu, when something does.
+menu_provider() {
+  sed -n "s/^[[:space:]]*\"${1//./\\.}\"[[:space:]]*:.*\"provider\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$(omarchy_menu)" 2>/dev/null | head -n 1
+}
+
 native_menu() {
   grep -Eq '"provider"[[:space:]]*:[[:space:]]*"screensaver-sources"|"action"[[:space:]]*:[[:space:]]*"omarchy-ambient screensaver --set amiga"' "$(omarchy_menu)" 2>/dev/null
 }
@@ -3959,7 +3964,10 @@ menu_rows() {
   row "$style.background.battery.off" "Turn Off" "󰂎" "Paused until the charger is back" \
     "[[ \$($self battery --get) == off ]]" "$self battery --set off"
 
-  jq -cn --arg id "$screensaver" '{($id): {icon: "󱄄", label: "Screensaver", aliases: ["screensaver"]}}' |
+  # Omarchy's own list of screensavers, where the stock row has one: a row
+  # here without it would empty that list.
+  jq -cn --arg id "$screensaver" --arg provider "$(menu_provider "$screensaver")" \
+    '{($id): ({icon: "󱄄", label: "Screensaver", aliases: ["screensaver"], provider: $provider} | with_entries(select(.value != "")))}' |
     sed 's/^{\(.*\)}$/  \1,/'
   row "$screensaver.live-selector" "Selector" "󱄄" "Browse all screensavers" "" "$select screensaver"
   row "$screensaver.live-text" "Text Effects" "󱄄" "The stock Omarchy screensaver" \
