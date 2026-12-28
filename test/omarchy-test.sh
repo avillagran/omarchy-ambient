@@ -159,6 +159,23 @@ assert "which leaves no clone that nothing runs" test ! -e "$plugin"
 mv "$scratch/omarchy.kept" "$scratch/stubs/omarchy"
 "$AMBIENT" install >/dev/null 2>&1
 assert_eq "and install puts it in place later" "$(enabled omarchy-ambient.idle)" "true"
+# A shell that is starting says no and does it, or says no a few times first.
+"$AMBIENT" screensaver --set text >/dev/null 2>&1
+mv "$scratch/stubs/omarchy" "$scratch/omarchy.kept"
+stub omarchy "'$scratch/omarchy.kept' \"\$@\"; [[ \$2 != enable ]]"
+"$AMBIENT" screensaver --set demo >/dev/null 2>&1
+assert_eq "a late answer does not leave the idle service off" "$(enabled omarchy-ambient.idle) $(test -d "$plugin" && echo there)" "true there"
+"$AMBIENT" screensaver --set text >/dev/null 2>&1
+: >"$scratch/tries"
+stub omarchy "if [[ \$2 == enable && \$3 == omarchy-ambient.idle ]]; then echo >>'$scratch/tries'; (( \$(wc -l <'$scratch/tries') > 2 )) || exit 1; fi; '$scratch/omarchy.kept' \"\$@\""
+"$AMBIENT" screensaver --set demo >/dev/null 2>&1
+assert_eq "and it is asked again" "$(enabled omarchy-ambient.idle) $(enabled omarchy.idle)" "true false"
+"$AMBIENT" screensaver --set text >/dev/null 2>&1
+stub omarchy "[[ \$2 != enable || \$3 != omarchy-ambient.idle ]] || exit 1; '$scratch/omarchy.kept' \"\$@\""
+"$AMBIENT" screensaver --set demo >/dev/null 2>&1
+assert_eq "one that cannot be turned on goes, with Omarchy's on" "$(enabled omarchy.idle) $(test -d "$plugin" && echo there)" "true "
+mv "$scratch/omarchy.kept" "$scratch/stubs/omarchy"
+"$AMBIENT" screensaver --set demo >/dev/null 2>&1
 
 "$AMBIENT" remove >/dev/null 2>&1
 assert_eq "removing leaves the extension as it was" "$(cat "$extension")" "$(cat "$scratch/extension.orig")"

@@ -4153,13 +4153,22 @@ install_idle() {
     omarchy plugin list --json 2>/dev/null | jq -e --arg id "$IDLE_ID" 'any(.[]; .id == $id)' >/dev/null && break
     sleep 0.1
   done
-  # One that was never turned on is no use, and would pass for one that was.
-  omarchy plugin enable "$IDLE_ID" >/dev/null 2>&1 || { rm -rf "$IDLE_PLUGIN"; return 1; }
+  # A shell that has just started can report a failure and still do it, which
+  # turns Omarchy's own service off: ask until it says that the clone is on.
+  for ((i = 0; i < 20; i++)); do
+    omarchy plugin enable "$IDLE_ID" >/dev/null 2>&1 && return 0
+    [[ $(idle_clone_state) != true ]] || return 0
+    sleep 0.5
+  done
+  # Off for good, it goes, and Omarchy's own is on again. With no answer it
+  # stays: it runs Omarchy's screensaver too, and the next install turns it on.
+  [[ $(idle_clone_state) != false ]] || uninstall_idle
+  return 1
 }
 
-# A clone that is there and off: one that an earlier version could not turn on.
-idle_clone_off() {
-  omarchy plugin list --json 2>/dev/null | jq -e --arg id "$IDLE_ID" 'any(.[]; .id == $id and (.enabled | not))' >/dev/null 2>&1
+# Whether the shell has our clone on: true, false, or nothing without an answer.
+idle_clone_state() {
+  omarchy plugin list --json 2>/dev/null | jq -r --arg id "$IDLE_ID" '.[] | select(.id == $id) | .enabled' 2>/dev/null
 }
 
 uninstall_idle() {
@@ -4183,7 +4192,8 @@ sync_idle() {
   if native_launcher || [[ $(screensaver_selected) == text ]]; then
     uninstall_idle
   else
-    if [[ ! -d $IDLE_PLUGIN ]] || idle_clone_off; then
+    # One that is there and off: an earlier version could not turn it on.
+    if [[ ! -d $IDLE_PLUGIN || $(idle_clone_state) == false ]]; then
       install_idle
     fi
   fi
