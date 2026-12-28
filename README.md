@@ -4,7 +4,7 @@ Live backgrounds and screensavers for [Omarchy](https://omarchy.org): programs
 that draw behind your windows instead of a still image or a video, or over
 everything once you step away.
 
-It **replaces OWE** (Omarchy's default wallpaper engine) reversibly with 1:1 `owe` CLI parity and replaces the built-in background/theme selector with a unified Carousel ↔ Tiles selector. Installing leaves OWE as it is: the first scene, video, or theme loop or intro you choose in Ambient replaces it, so the two never run side by side. `omarchy-ambient owe-takeover off` hands it back and keeps it, and `--uninstall` hands back OWE and your shortcuts.
+It **replaces OWE** (Omarchy's default wallpaper engine) reversibly with 1:1 `owe` CLI parity and replaces the built-in background/theme selector with a unified Carousel ↔ Tiles selector. Installing leaves OWE as it is: the first scene, video, or image with a loop or an intro you choose in its Backgrounds selector replaces it, so the two never run side by side. `omarchy-ambient owe-takeover off` hands it back and keeps it, and `--uninstall` hands back OWE and your shortcuts.
 
 It comes with three:
 
@@ -443,7 +443,7 @@ and screensavers by themselves. On the others, one command turns
 installed, Random), where **Screensaver** opens the selector with live
 previews straight away, and adds **Set ASCII Scenes …** to the screensaver menu.
 Once you choose a live screensaver, the idle service runs it through
-omarchy-ambient, and choosing one of Omarchy's own puts that service back:
+omarchy-ambient, and choosing **Text Effects** there puts that service back. One picked in Omarchy's own list of screensavers, in the versions that have it, runs from then on:
 
 ```sh
 omarchy-ambient install     # the menu rows

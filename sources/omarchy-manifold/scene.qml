@@ -60,7 +60,7 @@ Item {
         next[now] = kind(palette, step);
         kinds = next;
     }
-    Component.onCompleted: { shift.start(); settle(shift.after); }
+    Component.onCompleted: { shift.start(); settle(shift.after); small.rotation = camera.sceneRotation; }
 
     function view_(k) {
         const t = time, a = t * 0.06;

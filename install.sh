@@ -202,7 +202,7 @@ unbind_shortcut() {
   hyprctl reload >/dev/null 2>&1 || true
 }
 
-# omarchy-ambient replaces OWE while it is installed (owe_takeover). Its own
+# omarchy-ambient replaces OWE from the first background it draws. Its own
 # remove hands owed back; this is what is left when that could not run, as
 # when the command is already gone: the same files, the same systemctl calls.
 # As omarchy-ambient's owe_restore does: a marker means owed was replaced,

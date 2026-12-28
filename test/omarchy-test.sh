@@ -106,6 +106,15 @@ assert_eq "with Text Effects chosen the launcher runs Omarchy's" "$(PATH="$OMARC
 stub omarchy-toggle-enabled 'exit 0'
 assert "with the screensaver turned off the launcher does nothing" bash -c "! PATH='$OMARCHY_PATH/bin:$PATH' '$launcher'"
 assert "but Preview still runs it" bash -c "[[ \$(PATH='$OMARCHY_PATH/bin:$PATH' '$launcher' force) == 'stock force' ]]"
+# A later Omarchy has a list of its own: the last one picked, in either, runs.
+"$AMBIENT" screensaver --set demo >/dev/null 2>&1
+mkdir -p "$HOME/.local/state/omarchy/current"
+touch -d '+1 minute' "$HOME/.local/state/omarchy/current/screensaver.name"
+assert_eq "one picked in Omarchy's list after it runs" "$("$AMBIENT" screensaver --get)" "text"
+touch -d '-1 minute' "$HOME/.local/state/omarchy/current/screensaver.name"
+assert_eq "and one picked here after that" "$("$AMBIENT" screensaver --get)" "demo"
+rm "$HOME/.local/state/omarchy/current/screensaver.name"
+"$AMBIENT" screensaver --set text
 assert "a live one goes to omarchy-ambient" grep -q "screensaver$" "$launcher"
 
 # pacman -R without `omarchy-ambient remove` first: the launcher outlives the program.
@@ -125,6 +134,27 @@ assert "and takes away one that Text Effects does not need" test ! -e "$plugin"
 assert_eq "with Omarchy's own back" "$(enabled omarchy.idle)" "true"
 "$AMBIENT" screensaver --set demo >/dev/null 2>&1
 assert_eq "installing again leaves one block" "$(grep -c '>>> omarchy-ambient' "$extension")" "1"
+
+# With the shell not answering, taking the clone away would leave no idle
+# service at all, and with it no lock.
+mv "$scratch/stubs/omarchy" "$scratch/omarchy.kept"
+stub omarchy 'exit 1'
+"$AMBIENT" screensaver --set text >/dev/null 2>&1
+assert "without the shell the clone stays" test -f "$plugin/Service.qml"
+"$AMBIENT" remove >"$scratch/out" 2>&1
+assert "through remove too" test -f "$plugin/Service.qml" -a -x "$launcher"
+assert "which says so" grep -q "the shell does not answer" "$scratch/out"
+mv "$scratch/omarchy.kept" "$scratch/stubs/omarchy"
+"$AMBIENT" install >/dev/null 2>&1
+assert "it goes once the shell is back" test ! -e "$plugin"
+assert_eq "with Omarchy's idle service on" "$(enabled omarchy.idle)" "true"
+mv "$scratch/stubs/omarchy" "$scratch/omarchy.kept"
+stub omarchy 'exit 1'
+assert "a live one can be chosen without the shell" "$AMBIENT" screensaver --set demo
+assert "which leaves no clone that nothing runs" test ! -e "$plugin"
+mv "$scratch/omarchy.kept" "$scratch/stubs/omarchy"
+"$AMBIENT" install >/dev/null 2>&1
+assert_eq "and install puts it in place later" "$(enabled omarchy-ambient.idle)" "true"
 
 "$AMBIENT" remove >/dev/null 2>&1
 assert_eq "removing leaves the extension as it was" "$(cat "$extension")" "$(cat "$scratch/extension.orig")"

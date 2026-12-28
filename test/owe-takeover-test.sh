@@ -673,11 +673,31 @@ printf video >"$scratch/clip.mp4"
 "$AMBIENT" set-background "$scratch/clip.mp4" >/dev/null 2>&1
 assert "and so does the first video" test -f "$marker" -a -f "$dropin" -a -f "$bg_path"
 
+"$AMBIENT" remove >/dev/null 2>&1
+
+# A picture with a loop, or an intro, is Ambient's to play too.
+for part in loop intro; do
+  mkdir -p "$scratch/$part/${part}s"
+  printf still >"$scratch/$part/1-sea.png"
+  printf video >"$scratch/$part/${part}s/1-sea.mp4"
+  "$AMBIENT" install >/dev/null 2>&1
+  assert "$part: installed, OWE is still there" untouched
+  timeout 20 "$AMBIENT" set-background "$scratch/$part/1-sea.png" >/dev/null 2>&1
+  assert "a picture with a theme's $part replaces it" test -f "$marker" -a -f "$dropin"
+  "$AMBIENT" remove >/dev/null 2>&1
+done
+
+# Installed again with one of Ambient's backgrounds still saved, it replaces it.
+printf 'source=fake\nchoice=mychoice\n' >"$saved_bg"
+"$AMBIENT" install >/dev/null 2>&1
+assert "a saved scene replaces OWE as it is installed" test -f "$marker" -a -f "$dropin"
+
 # Asked to keep OWE, Ambient does not replace it for a scene or an update.
 "$AMBIENT" owe-takeover off
 "$AMBIENT" start fake mychoice
 assert "after owe-takeover off a scene does not replace OWE" test ! -e "$marker" -a ! -e "$dropin" -a ! -e "$shim"
-"$AMBIENT" install >/dev/null 2>&1
+"$AMBIENT" install >"$scratch/out" 2>&1
+assert "which install says" grep -q '^owe: stays, as you asked' "$scratch/out"
 assert "nor does installing again" test ! -e "$marker" -a ! -e "$dropin" -a ! -e "$shim"
 "$AMBIENT" owe-takeover on
 "$AMBIENT" disable

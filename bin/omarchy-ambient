@@ -205,7 +205,8 @@ BOOT_INTRO_LOCK=$STATE_DIR/background-intro.lock
 # The compositor session whose login Ambient already answered for (its theme
 # intro played, or there was none to play): once per session.
 LOGIN_INTRO_MARKER=$STATE_DIR/ambient-login-intro.session-id
-# While Ambient is enabled it replaces OWE (owed.service) for good: the marker
+# From the first background it draws, Ambient replaces OWE (owed.service) for
+# good (owe_make_way): the marker
 # holds what owed was before (enabled or active), a drop-in keeps systemd from
 # starting owed while the marker exists, and a path unit routes video
 # backgrounds picked through Omarchy's own menu to Ambient. Disabling or
@@ -3130,8 +3131,8 @@ restore_background() {
 
 # ---------------------------------------------------------------- OWE takeover
 #
-# Ambient enabled means OWE (owed.service) is off; Ambient disabled, removed
-# or deleted means OWE is back as it was. Nothing here needs root: a drop-in
+# Once Ambient has a background to draw, OWE (owed.service) is off; Ambient
+# disabled, removed or deleted means OWE is back as it was. Nothing here needs root: a drop-in
 # and two units under ~/.config/systemd/user, and a marker in the state dir.
 #
 # Why a drop-in with ExecCondition rather than `systemctl disable`: an Omarchy
@@ -3678,9 +3679,14 @@ handle_background_link() {
   set_background_media "$target"
 }
 
-# The selected screensaver's id, or "text" for Omarchy's own.
+# The selected screensaver's id, or "text" for Omarchy's own: also when one was
+# picked in Omarchy's list after it.
 screensaver_selected() {
   local id dir
+  if [[ $STATE_DIR/current/screensaver.name -nt $SCREENSAVER_CONF ]]; then
+    echo text
+    return 0
+  fi
   conf_last source '[a-z0-9-]*' "$SCREENSAVER_CONF"
   id=$REPLY
   if [[ -n $id && $id != text ]] && dir=$(source_dir "$id") && supports "$id" "$dir" screensaver; then
@@ -3715,7 +3721,7 @@ select_screensaver() {
   [[ -z $choice ]] || echo "choice=$choice" >>"$temp"
   mv -f "$temp" "$SCREENSAVER_CONF"
   if grep -qxF "$MENU_BEGIN" "$MENU_EXTENSION" 2>/dev/null || native_menu; then
-    sync_idle
+    sync_idle || true
   fi
 }
 
@@ -4066,6 +4072,8 @@ other_idle_clone() {
 
 install_idle() {
   local source=${OMARCHY_PATH:-/usr/share/omarchy}/shell/plugins/services/idle stage other
+  omarchy plugin list --json 2>/dev/null | jq -es 'length > 0' >/dev/null 2>&1 ||
+    { echo "screensaver: the shell does not answer, so its idle service stays as it is: run omarchy-ambient install once it does" >&2; return 1; }
   other=$(other_idle_clone)
   [[ -z $other ]] || { echo "The idle service is already replaced by $other; leaving it alone" >&2; return 1; }
   grep -q '|| omarchy-launch-screensaver")' "$source/Service.qml" 2>/dev/null ||
@@ -4087,13 +4095,20 @@ install_idle() {
     omarchy plugin list --json 2>/dev/null | jq -e --arg id "$IDLE_ID" 'any(.[]; .id == $id)' >/dev/null && break
     sleep 0.1
   done
-  omarchy plugin enable "$IDLE_ID" >/dev/null 2>&1
+  # One that was never turned on is no use, and would pass for one that was.
+  omarchy plugin enable "$IDLE_ID" >/dev/null 2>&1 || { rm -rf "$IDLE_PLUGIN"; return 1; }
 }
 
 uninstall_idle() {
   local plugin=${1:-$IDLE_PLUGIN}
   [[ -d $plugin ]] || return 0
-  omarchy plugin disable "${plugin##*/}" >/dev/null 2>&1
+  # Turning the clone off is what turns Omarchy's own on again. Deleted while the
+  # shell does not answer, no idle service would be left, nor its lock.
+  if ! omarchy plugin disable "${plugin##*/}" >/dev/null 2>&1 &&
+    ! omarchy plugin list --json 2>/dev/null | jq -es --arg id "${plugin##*/}" 'length > 0 and (flatten | all(.id != $id or (.enabled | not)))' >/dev/null 2>&1; then
+    echo "screensaver: the shell does not answer, so its idle service stays as it is: run omarchy-ambient install once it does" >&2
+    return 1
+  fi
   rm -rf "$plugin"
   omarchy-shell -q shell rescanPlugins
   omarchy plugin enable omarchy.idle >/dev/null 2>&1
@@ -4148,6 +4163,8 @@ omarchy_install() {
   fi
   if [[ -f $OWE_TAKEOVER_MARKER ]]; then
     echo "owe: replaced by omarchy-ambient, in all of Omarchy from your next login; remove brings it back"
+  elif [[ -f $OWE_KEPT ]]; then
+    echo "owe: stays, as you asked; owe-takeover on lets omarchy-ambient replace it"
   else
     echo "owe: stays as it is until you choose one of omarchy-ambient's backgrounds"
   fi
@@ -4162,9 +4179,12 @@ omarchy_install() {
 omarchy_uninstall() {
   remove_legacy
   remove_menu_rows
-  uninstall_idle
-  rm -f "$LAUNCHER"
-  rmdir "${LAUNCHER%/*}" 2>/dev/null
+  # A clone that stays goes on running the launcher, which by itself runs
+  # Omarchy's screensaver.
+  if uninstall_idle; then
+    rm -f "$LAUNCHER"
+    rmdir "${LAUNCHER%/*}" 2>/dev/null
+  fi
   # Its plugin would bring a saved background back over OWE. A copy
   # install.sh made is only turned off: its uninstall takes the files away.
   if selector_copied || [[ -L $SELECTOR_LINK && $(readlink "$SELECTOR_LINK") == "$selector_dir" ]]; then
