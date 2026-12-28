@@ -649,13 +649,16 @@ export OMARCHY_PATH=$scratch/no-omarchy
 owed_systemd both
 restore_svc=$XDG_CONFIG_HOME/systemd/user/omarchy-ambient-restore.service
 shim=$HOME/.local/bin/owe
-untouched() { [[ ! -e $marker && ! -e $dropin && ! -e $bg_path && ! -e $restore_svc && ! -e $shim ]] && owed_active && owed_enabled; }
+untouched() { [[ ! -e $marker && ! -e $dropin && ! -e $bg_path && ! -e $restore_svc ]] && owed_active && owed_enabled; }
 rm -f "$saved_bg" "${marker%/*}/ambient-keeps-owe"
 reset_calls
 "$AMBIENT" install >"$scratch/out" 2>&1
 assert "install leaves OWE as it is" untouched
-assert "and never touches its service" bash -c "! grep -qE '(stop|disable|start|enable).*owed' '$calls'"
+assert "and never touches its service" bash -c "! grep -qE '(^| )(stop|disable|start|enable|restart|mask)( .*)? owed' '$calls'"
 assert "and says so" grep -q '^owe: stays as it is until you choose' "$scratch/out"
+assert "its shim only hands calls to OWE's command until then" bash -c "test -x '$shim' && sed 's#/usr/bin/owe#$scratch/stubs/owe#g' '$shim' >'$scratch/shim' && bash '$scratch/shim' pause && grep -qx pause '$scratch/owe.log'"
+assert_eq "and a session finds it from its start" \
+  "$(PATH=/usr/bin:$HOME/.local/bin sh -c '. "$1"; command -v owe' sh "$XDG_CONFIG_HOME/uwsm/env.d/50-omarchy-ambient")" "$shim"
 "$AMBIENT" restore
 assert "nor does the next start of the shell replace it" untouched
 # A still alone is the shell's.
@@ -668,6 +671,7 @@ assert "which stops" bash -c "! test -e '$HOME/.owed/active'"
 assert "and the scene starts" grep -q 'supervise fake mychoice' "$HOME/systemd-run.calls"
 "$AMBIENT" remove >/dev/null 2>&1
 assert "remove leaves nothing of it" untouched
+assert "nor its shim" test ! -e "$shim" -a ! -e "$XDG_CONFIG_HOME/uwsm/env.d/50-omarchy-ambient" -a ! -e "$XDG_CONFIG_HOME/environment.d/50-omarchy-ambient.conf"
 printf video >"$scratch/clip.mp4"
 "$AMBIENT" install >/dev/null 2>&1
 "$AMBIENT" set-background "$scratch/clip.mp4" >/dev/null 2>&1
@@ -697,6 +701,10 @@ assert "a saved scene replaces OWE as it is installed" test -f "$marker" -a -f "
 "$AMBIENT" start fake mychoice
 assert "after owe-takeover off a scene does not replace OWE" test ! -e "$marker" -a ! -e "$dropin" -a ! -e "$shim"
 "$AMBIENT" install >"$scratch/out" 2>&1
+systemctl --user start owed.service
+reset_calls
+"$AMBIENT" set-background "$scratch/intro/1-sea.png" >/dev/null 2>&1
+assert "and leaves a still's intro to OWE" bash -c "! grep -q -- --to-still '$HOME/systemd-run.calls'"
 assert "which install says" grep -q '^owe: stays, as you asked' "$scratch/out"
 assert "nor does installing again" test ! -e "$marker" -a ! -e "$dropin" -a ! -e "$shim"
 "$AMBIENT" owe-takeover on
@@ -791,9 +799,9 @@ uwsm_env=$XDG_CONFIG_HOME/uwsm/env.d/50-omarchy-ambient
 session_owe() { PATH=$scratch/usr-bin:/usr/bin:$HOME/.local/bin sh -c '[ ! -f "$1" ] || . "$1"; command -v owe' sh "$uwsm_env"; }
 mkdir -p "$scratch/usr-bin"; printf '#!/bin/sh\n' >"$scratch/usr-bin/owe"; chmod +x "$scratch/usr-bin/owe"
 assert_eq "a session uwsm starts finds the shim before OWE" "$(session_owe)" "$HOME/.local/bin/owe"
-mv "$marker" "$marker.away"
-assert_eq "but only while OWE is replaced" "$(session_owe)" "$scratch/usr-bin/owe"
-mv "$marker.away" "$marker"
+mv "$HOME/.local/bin/owe" "$scratch/shim.away"
+assert_eq "but only while the shim is there" "$(session_owe)" "$scratch/usr-bin/owe"
+mv "$scratch/shim.away" "$HOME/.local/bin/owe"
 rm -f "$intro_marker" "$login_marker" "$runs"
 ln -sfn "$login_theme/tide.png" "$link"
 PATH="$HOME/.local/bin:$PATH" "$AMBIENT" restore

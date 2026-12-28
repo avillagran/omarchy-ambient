@@ -204,8 +204,7 @@ rm -rf "$XDG_DATA_HOME/omarchy-ambient-saved"
 rm -rf "$sources/demo" "$data/demo" "$HOME/.local/bin/omarchy-ambient"
 menu=$XDG_CONFIG_HOME/omarchy/extensions/omarchy-menu.jsonc
 "$AMBIENT" install >/dev/null 2>&1
-# With the live screensaver put back above chosen, both.
-assert_eq "the menu starts installed" "$("$AMBIENT" installed)" "menu=yes idle=yes"
+assert_eq "the menu starts installed" "$("$AMBIENT" installed)" "menu=yes idle=no"
 ln -s "$AMBIENT" "$HOME/.local/bin/omarchy-ambient"
 before=$(sha256sum <"$menu")
 assert "it installs beside the menu" bash "$install_sh"

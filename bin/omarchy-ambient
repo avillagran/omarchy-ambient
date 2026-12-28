@@ -1083,6 +1083,7 @@ video_hot_load() {
 
 # The link Ambient sets under a clip it loaded in place: the supervisor
 # stays for it (hotswap_expected).
+# The link this video stays for. After start_unit, which forgets the last one.
 hotswap_expect() {
   ensure_dir "$RUN_DIR" && printf '%s\n' "$1" >"$HOTSWAP_EXPECT_FILE"
 }
@@ -2912,6 +2913,10 @@ set_background_media() {
   # A still alone is the shell's to show, and OWE may stay.
   if $want_loop || [[ -n $intro && -x $vbin ]]; then
     owe_make_way
+    # Where OWE stays, it plays the intro of a still, as the shell asks it to.
+    if ! $want_loop && [[ ! -f $OWE_TAKEOVER_MARKER ]] && owe_is_active; then
+      intro=
+    fi
   fi
 
   # A loop (after its intro) the running vdirect takes in place: no restart,
@@ -2945,6 +2950,7 @@ set_background_media() {
       rm -f "$VIDEO_SOCK"
       start_unit video "$loop" "" "$intro"
       wait_vdirect_first_frame || true
+      hotswap_expect "$target"
       theme_bg_set "$target" >/dev/null 2>&1 || true
       return 0
     fi
@@ -2997,6 +3003,8 @@ set_background_media() {
     theme_bg_set "$target" >/dev/null 2>&1 || true
     save_background video "$loop"
     start_unit video "$loop" "$prev"
+    # The shell may write the link only now.
+    hotswap_expect "$target"
     return 0
   fi
 
@@ -3366,7 +3374,7 @@ EOF
   # uwsm, which starts Omarchy's session, puts the login's PATH in place of that
   # one, and there ~/.local/bin may come after /usr/bin: it reads this instead.
   if [[ ! -e $OWE_UWSM_D ]] || grep -qF "$OWE_SHIM_TAG" "$OWE_UWSM_D" 2>/dev/null; then
-    write_if_changed "$OWE_UWSM_D" "$(printf '%s\nif [ -f "%s" ]; then export PATH="%s:$PATH"; fi' "$OWE_SHIM_TAG" "$OWE_TAKEOVER_MARKER" "${OWE_SHIM%/*}")" || true
+    write_if_changed "$OWE_UWSM_D" "$(printf '%s\nif [ -x "%s" ]; then export PATH="%s:$PATH"; fi' "$OWE_SHIM_TAG" "$OWE_SHIM" "${OWE_SHIM%/*}")" || true
   fi
 }
 
@@ -4160,6 +4168,11 @@ omarchy_install() {
     owe_takeover
   elif background_selected >/dev/null; then
     owe_make_way
+  fi
+  # Until then the shim hands every call to OWE's own command. A session started
+  # with it finds Ambient the moment OWE is replaced; without it, at the next login.
+  if [[ ! -f $OWE_KEPT ]] && { owe_is_enabled || owe_is_active; }; then
+    owe_shim_install
   fi
   if [[ -f $OWE_TAKEOVER_MARKER ]]; then
     echo "owe: replaced by omarchy-ambient, in all of Omarchy from your next login; remove brings it back"
