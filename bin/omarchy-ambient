@@ -3349,6 +3349,22 @@ OWE_SHIM_TAG="# omarchy-ambient-owe-shim"
 OWE_ENV_D=${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/50-omarchy-ambient.conf
 OWE_UWSM_D=${XDG_CONFIG_HOME:-$HOME/.config}/uwsm/env.d/50-omarchy-ambient
 
+owe_uwsm_content() {
+  cat <<EOF
+$OWE_SHIM_TAG
+if [ -x "$OWE_SHIM" ]; then
+  omarchy_ambient_path=":\$PATH:"
+  case "\$omarchy_ambient_path" in
+    *:/usr/bin:*) omarchy_ambient_path="\${omarchy_ambient_path%%:/usr/bin:*}:${OWE_SHIM%/*}:/usr/bin:\${omarchy_ambient_path#*:/usr/bin:}" ;;
+    *) omarchy_ambient_path=":${OWE_SHIM%/*}\$omarchy_ambient_path" ;;
+  esac
+  omarchy_ambient_path=\${omarchy_ambient_path#:}
+  export PATH="\${omarchy_ambient_path%:}"
+  unset omarchy_ambient_path
+fi
+EOF
+}
+
 # Install a reversible ~/.local/bin/owe shim. While Ambient has the takeover it
 # routes owe's calls 1:1 to omarchy-ambient; before that it hands them to
 # /usr/bin/owe, which is never touched.
@@ -3379,8 +3395,9 @@ EOF
   fi
   # uwsm, which starts Omarchy's session, puts the login's PATH in place of that
   # one, and there ~/.local/bin may come after /usr/bin: it reads this instead.
+  # The shim goes just before /usr/bin, behind Omarchy's own dispatchers and mise.
   if [[ ! -e $OWE_UWSM_D ]] || grep -qF "$OWE_SHIM_TAG" "$OWE_UWSM_D" 2>/dev/null; then
-    write_if_changed "$OWE_UWSM_D" "$(printf '%s\nif [ -x "%s" ]; then export PATH="%s:$PATH"; fi' "$OWE_SHIM_TAG" "$OWE_SHIM" "${OWE_SHIM%/*}")" || true
+    write_if_changed "$OWE_UWSM_D" "$(owe_uwsm_content)" || true
   fi
 }
 
@@ -4177,7 +4194,7 @@ omarchy_install() {
   fi
   # Until then the shim hands every call to OWE's own command. A session started
   # with it finds Ambient the moment OWE is replaced; without it, at the next login.
-  if [[ ! -f $OWE_KEPT ]] && { owe_is_enabled || owe_is_in_use; }; then
+  if [[ ! -f $OWE_KEPT ]] && video_engine_present && { owe_is_enabled || owe_is_in_use; }; then
     owe_shim_install
   fi
   if [[ -f $OWE_TAKEOVER_MARKER ]]; then

@@ -658,7 +658,7 @@ assert "and never touches its service" bash -c "! grep -qE '(^| )(stop|disable|s
 assert "and says so" grep -q '^owe: stays as it is until you choose' "$scratch/out"
 assert "its shim only hands calls to OWE's command until then" bash -c "test -x '$shim' && sed 's#/usr/bin/owe#$scratch/stubs/owe#g' '$shim' >'$scratch/shim' && bash '$scratch/shim' pause && grep -qx pause '$scratch/owe.log'"
 assert_eq "and a session finds it from its start" \
-  "$(PATH=$scratch/stubs:/usr/bin:$HOME/.local/bin sh -c '. "$1"; command -v owe' sh "$XDG_CONFIG_HOME/uwsm/env.d/50-omarchy-ambient")" "$shim"
+  "$(PATH=/usr/bin:$scratch/stubs:$HOME/.local/bin /bin/sh -c '. "$1"; command -v owe' sh "$XDG_CONFIG_HOME/uwsm/env.d/50-omarchy-ambient")" "$shim"
 "$AMBIENT" restore
 assert "nor does the next start of the shell replace it" untouched
 # A still alone is the shell's.
@@ -820,11 +820,16 @@ assert "owe-takeover writes tagged environment.d PATH shim" grep -qF "# omarchy-
 # uwsm starts Omarchy's session with the login's PATH, not environment.d's, and
 # Omarchy lists ~/.local/bin last there: /usr/bin/owe would answer the shell.
 uwsm_env=$XDG_CONFIG_HOME/uwsm/env.d/50-omarchy-ambient
-session_owe() { PATH=$scratch/usr-bin:/usr/bin:$HOME/.local/bin sh -c '[ ! -f "$1" ] || . "$1"; command -v owe' sh "$uwsm_env"; }
+session_owe() { PATH=/usr/bin:$scratch/usr-bin:$HOME/.local/bin /bin/sh -c '[ ! -f "$1" ] || . "$1"; command -v owe' sh "$uwsm_env"; }
 mkdir -p "$scratch/usr-bin"; printf '#!/bin/sh\n' >"$scratch/usr-bin/owe"; chmod +x "$scratch/usr-bin/owe"
 assert_eq "a session uwsm starts finds the shim before OWE" "$(session_owe)" "$HOME/.local/bin/owe"
+session_path() { PATH=$1 /bin/sh -c '. "$1"; printf %s "$PATH"' sh "$uwsm_env"; }
+b=$HOME/.local/bin
+assert_eq "and what Omarchy puts before /usr/bin stays there" "$(session_path "/a b/bin:/usr/local/bin:/usr/bin:$b:/c")" "/a b/bin:/usr/local/bin:$b:/usr/bin:$b:/c"
+assert_eq "also when /usr/bin comes first" "$(session_path /usr/bin:/c)" "$b:/usr/bin:/c"
+assert_eq "or is not in it" "$(session_path /c)" "$b:/c"
 mv "$HOME/.local/bin/owe" "$scratch/shim.away"
-assert_eq "but only while the shim is there" "$(session_owe)" "$scratch/usr-bin/owe"
+assert "but only while the shim is there" test "$(session_owe)" != "$HOME/.local/bin/owe"
 mv "$scratch/shim.away" "$HOME/.local/bin/owe"
 rm -f "$intro_marker" "$login_marker" "$runs"
 ln -sfn "$login_theme/tide.png" "$link"

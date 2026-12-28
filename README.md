@@ -165,7 +165,7 @@ The `omarchy-ambient` package, from a repository that carries it or built from
 omarchy-ambient install   # the selector and its menu entries
 ```
 
-The first background of Ambient's you choose replaces OWE. Log out and back in once after that, so that Omarchy's own background commands reach Ambient too.
+Log out and back in once after it, so that Omarchy's own background commands can reach Ambient too. The first background of Ambient's you choose replaces OWE; until then those commands go on to OWE.
 
 The shortcuts are one optional line at the end of `~/.config/hypr/hyprland.lua`:
 
