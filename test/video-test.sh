@@ -2364,6 +2364,8 @@ printf 'fake-loop' >"$scratch/theme/loops/ocean.mp4"
 run_amb set-background "$scratch/theme/ocean.jpg"
 assert "set-background with theme loop on AC launches video loop" \
   grep -q "supervise video $scratch/theme/loops/ocean.mp4" "$scratch/mock.log"
+assert_eq "and the supervisor stays for that link too" \
+  "$(cat "$scratch/run/omarchy-ambient/hotswap-expect" 2>/dev/null)" "$scratch/theme/ocean.jpg"
 
 # set-background routing: still + intro + loop in vdirect -> ONE unit, ONE
 # process: the intro, then the loop under its last frame. Nothing blocks on
@@ -2382,6 +2384,8 @@ assert "and spawn no separate intro process or intro unit" \
   bash -c "! grep -q -- '--once' '$scratch/mock.log' && ! grep -q 'mock-vdirect' '$scratch/mock.log' && ! grep -q 'omarchy-ambient-intro' '$scratch/mock.log'"
 assert "intro + loop save the loop as the background and set the still under it" \
   bash -c "grep -qx 'choice=$scratch/theme/loops/dusk.mp4' '$scratch/config/omarchy/ambient/background.conf' && grep -q 'bg-set $scratch/theme/dusk.jpg' '$scratch/mock.log'"
+assert_eq "and the supervisor stays for the link the shell writes once they started" \
+  "$(cat "$scratch/run/omarchy-ambient/hotswap-expect" 2>/dev/null)" "$scratch/theme/dusk.jpg"
 assert "intro + loop return without waiting for the intro (${took_ms} ms)" test "$took_ms" -lt 5000
 : >"$scratch/mock.log"
 OMARCHY_AMBIENT_VIDEO_BACKEND=mpv OMARCHY_AMBIENT_VDIRECT_BIN="$mock_bin/mock-vdirect" run_amb set-background "$scratch/theme/dusk.jpg"

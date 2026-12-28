@@ -658,7 +658,7 @@ assert "and never touches its service" bash -c "! grep -qE '(^| )(stop|disable|s
 assert "and says so" grep -q '^owe: stays as it is until you choose' "$scratch/out"
 assert "its shim only hands calls to OWE's command until then" bash -c "test -x '$shim' && sed 's#/usr/bin/owe#$scratch/stubs/owe#g' '$shim' >'$scratch/shim' && bash '$scratch/shim' pause && grep -qx pause '$scratch/owe.log'"
 assert_eq "and a session finds it from its start" \
-  "$(PATH=/usr/bin:$HOME/.local/bin sh -c '. "$1"; command -v owe' sh "$XDG_CONFIG_HOME/uwsm/env.d/50-omarchy-ambient")" "$shim"
+  "$(PATH=$scratch/stubs:/usr/bin:$HOME/.local/bin sh -c '. "$1"; command -v owe' sh "$XDG_CONFIG_HOME/uwsm/env.d/50-omarchy-ambient")" "$shim"
 "$AMBIENT" restore
 assert "nor does the next start of the shell replace it" untouched
 # A still alone is the shell's.
@@ -732,8 +732,10 @@ owed_systemd both
 
 # Beside another omarchy-ambient that stays, install.sh keeps a takeover.
 "$AMBIENT" install >/dev/null 2>&1
+shim_files() { grep -rls omarchy-ambient-owe-shim "$shim" "$XDG_CONFIG_HOME/environment.d" "$XDG_CONFIG_HOME/uwsm" | wc -l; }
+assert_eq "the shim is three files" "$(shim_files)" 3
 OMARCHY_AMBIENT_KEEP_OWE_TAKEOVER=1 "$AMBIENT" remove >/dev/null 2>&1
-assert "with none, nothing of the shim is left" bash -c "! grep -rqs omarchy-ambient-owe-shim '$shim' '$XDG_CONFIG_HOME/environment.d' '$XDG_CONFIG_HOME/uwsm'"
+assert_eq "with none, nothing of the shim is left" "$(shim_files)" 0
 
 # An install before 0.9.19 replaced OWE at once: an update keeps it so, and
 # writes again what is missing.
