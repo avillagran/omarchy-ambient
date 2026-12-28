@@ -1081,9 +1081,9 @@ video_hot_load() {
   return 0
 }
 
-# The link Ambient sets under a clip it loaded in place: the supervisor
-# stays for it (hotswap_expected).
-# The link this video stays for. After start_unit, which forgets the last one.
+# The link Ambient sets under a clip it loaded in place, or started before the
+# link: the supervisor stays for it (hotswap_expected). Called again after
+# start_unit, which forgets it.
 hotswap_expect() {
   ensure_dir "$RUN_DIR" && printf '%s\n' "$1" >"$HOTSWAP_EXPECT_FILE"
 }
@@ -3349,8 +3349,9 @@ OWE_SHIM_TAG="# omarchy-ambient-owe-shim"
 OWE_ENV_D=${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/50-omarchy-ambient.conf
 OWE_UWSM_D=${XDG_CONFIG_HOME:-$HOME/.config}/uwsm/env.d/50-omarchy-ambient
 
-# Install a reversible ~/.local/bin/owe shim while Ambient has the takeover,
-# routing 1:1 owe CLI calls to omarchy-ambient without touching /usr/bin/owe.
+# Install a reversible ~/.local/bin/owe shim. While Ambient has the takeover it
+# routes owe's calls 1:1 to omarchy-ambient; before that it hands them to
+# /usr/bin/owe, which is never touched.
 # Never overwrites a user-owned file lacking OWE_SHIM_TAG.
 owe_shim_install() {
   [[ ${OMARCHY_AMBIENT_OWE_SHIM:-1} != 0 ]] || return 0
@@ -3372,7 +3373,7 @@ EOF
   chmod 755 "$tmp"
   mv -f "$tmp" "$OWE_SHIM"
   # Ensure systemd user services (and shells started under them) resolve the
-  # reversible shim ahead of /usr/bin/owe while Ambient owns the takeover.
+  # reversible shim ahead of /usr/bin/owe.
   if [[ ! -e $OWE_ENV_D ]] || grep -qF "$OWE_SHIM_TAG" "$OWE_ENV_D" 2>/dev/null; then
     write_if_changed "$OWE_ENV_D" "$(printf '%s\nPATH=%s:${PATH}' "$OWE_SHIM_TAG" "${OWE_SHIM%/*}")" || true
   fi
