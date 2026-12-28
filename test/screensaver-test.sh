@@ -38,7 +38,13 @@ program_on() {
 }
 logged() { grep -qx "$1" "$2"; }
 gone() { ! kill -0 "$1" 2>/dev/null; }
-no_program_of() { ! grep -qszx "OMARCHY_AMBIENT_SOURCE=$1" /proc/[0-9]*/environ; }
+no_program_of() {
+  # Nor another suite's program, when several run at once.
+  local env
+  for env in $(grep -lszx "OMARCHY_AMBIENT_SOURCE=$1" /proc/[0-9]*/environ); do
+    ! grep -qszx "HOME=$HOME" "$env" || return 1
+  done
+}
 
 # Choosing one
 

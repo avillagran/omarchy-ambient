@@ -736,13 +736,15 @@ for state in "runs" "is stopped for a scene"; do
 done
 # OWE's command asks once, and owed takes a moment to be back after a scene.
 cp "$scratch/stubs/owe" "$scratch/owe.kept"
+cp "$scratch/stubs/omarchy-theme-bg-set" "$scratch/bg-set.kept"
 : >"$scratch/asked"
 stub owe "[[ \$1 == status ]] || exit 0; echo >>'$scratch/asked'; (( \$(wc -l <'$scratch/asked') > 3 ))"
 stub omarchy-theme-bg-set "wc -l <'$scratch/asked' >'$scratch/asked-before'"
 : >"$stopped_flag"
 "$AMBIENT" set-background "$scratch/intro/1-sea.png" >/dev/null 2>&1
 assert_eq "once OWE answers again" "$(cat "$scratch/asked-before" 2>/dev/null)" 4
-rm -f "$stopped_flag" "$scratch/stubs/omarchy-theme-bg-set"
+rm -f "$stopped_flag"
+mv "$scratch/bg-set.kept" "$scratch/stubs/omarchy-theme-bg-set"
 mv "$scratch/owe.kept" "$scratch/stubs/owe"
 assert "which install says" grep -q '^owe: stays, as you asked' "$scratch/out"
 assert "nor does installing again" test ! -e "$marker" -a ! -e "$dropin" -a ! -e "$shim"
