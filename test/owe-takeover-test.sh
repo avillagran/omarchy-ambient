@@ -259,6 +259,28 @@ assert "a video that already plays is left playing" test -z "$(bg_calls)"
 rm -f "$HOME/.local/state/omarchy/ambient"
 owed_systemd both
 
+# "pending" says the shell will ask `owe` for the intro. That is Ambient only
+# when the shell started with the shim on its PATH.
+mkdir -p "$theme/intros" "$scratch/no-owe"
+printf 'jpg' >"$theme/reef.jpg"; printf 'mp4' >"$theme/intros/reef.mp4"; printf 'mp4' >"$theme/loops/reef.mp4"
+cp "$scratch/stubs/omarchy-shell" "$scratch/omarchy-shell.kept"
+stub omarchy-shell '[[ $* != *themeIntroBusy ]] || echo pending'
+for path in "$HOME/.local/bin" "$scratch/no-owe"; do
+  PATH=$path /bin/sleep 60 & shell_pid=$!
+  stub pgrep "echo $shell_pid"
+  reset_bg
+  ln -sfn "$theme/plain.png" "$link"; "$AMBIENT" _on-bg-change
+  ln -sfn "$theme/reef.jpg" "$link"; "$AMBIENT" _on-bg-change
+  if [[ $path == "$HOME/.local/bin" ]]; then
+    assert "an intro the shell will ask Ambient for is left to it" test -z "$(bg_calls)"
+  else
+    assert "one it asks OWE for is played with its loop" grep -q "loops/reef.mp4" "$HOME/systemd-run.calls"
+  fi
+  kill "$shell_pid"; wait "$shell_pid" 2>/dev/null
+done
+rm -f "$scratch/stubs/pgrep"
+mv "$scratch/omarchy-shell.kept" "$scratch/stubs/omarchy-shell"
+
 # A link changed again while _on-bg-change ran (systemd merges that trigger
 # into the running one) is looked at before it ends.
 stub systemd-run 'printf "%s\n" "$*" >>"$HOME/systemd-run.calls"
@@ -712,10 +734,21 @@ for state in "runs" "is stopped for a scene"; do
   assert "and leaves a still's intro to OWE, which $state" bash -c "! grep -q -- --to-still '$HOME/systemd-run.calls'"
   rm -f "$stopped_flag"
 done
+# OWE's command asks once, and owed takes a moment to be back after a scene.
+cp "$scratch/stubs/owe" "$scratch/owe.kept"
+: >"$scratch/asked"
+stub owe "[[ \$1 == status ]] || exit 0; echo >>'$scratch/asked'; (( \$(wc -l <'$scratch/asked') > 3 ))"
+stub omarchy-theme-bg-set "wc -l <'$scratch/asked' >'$scratch/asked-before'"
+: >"$stopped_flag"
+"$AMBIENT" set-background "$scratch/intro/1-sea.png" >/dev/null 2>&1
+assert_eq "once OWE answers again" "$(cat "$scratch/asked-before" 2>/dev/null)" 4
+rm -f "$stopped_flag" "$scratch/stubs/omarchy-theme-bg-set"
+mv "$scratch/owe.kept" "$scratch/stubs/owe"
 assert "which install says" grep -q '^owe: stays, as you asked' "$scratch/out"
 assert "nor does installing again" test ! -e "$marker" -a ! -e "$dropin" -a ! -e "$shim"
 "$AMBIENT" owe-takeover on
 "$AMBIENT" disable
+assert "disable leaves the shim for the next choice in its menu" test -x "$shim" -a -f "$XDG_CONFIG_HOME/uwsm/env.d/50-omarchy-ambient" -a ! -e "$marker"
 "$AMBIENT" start fake mychoice
 assert "until it is turned on again" test -f "$marker"
 "$AMBIENT" remove >/dev/null 2>&1
@@ -828,6 +861,32 @@ b=$HOME/.local/bin
 assert_eq "and what Omarchy puts before /usr/bin stays there" "$(session_path "/a b/bin:/usr/local/bin:/usr/bin:$b:/c")" "/a b/bin:/usr/local/bin:$b:/usr/bin:$b:/c"
 assert_eq "also when /usr/bin comes first" "$(session_path /usr/bin:/c)" "$b:/usr/bin:/c"
 assert_eq "or is not in it" "$(session_path /c)" "$b:/c"
+# The shortcuts file sets the same for what Hyprland starts.
+if command -v lua >/dev/null; then
+  hypr_path() {
+    OMARCHY_PATH=/usr/share/omarchy PATH=$1 "$(command -v lua)" - "$ROOT/contrib/background-selector/ambient-background-selector.lua" <<'LUA'
+local set = os.getenv("PATH")
+hl = { unbind = function() end, layer_rule = function() end, env = function(name, value) if name == "PATH" then set = value end end }
+o = { bind = function() end }
+dofile(arg[1])
+io.write(set)
+LUA
+  }
+  assert_eq "Hyprland's PATH has it just before /usr/bin too" \
+    "$(hypr_path "/usr/share/omarchy/bin:/disp:/mise:/usr/local/bin:/usr/bin:$b:/c")" "/usr/share/omarchy/bin:/disp:/mise:/usr/local/bin:$b:/usr/bin:/c"
+  outro_conf=$HOME/.config/omarchy/ambient/outro.conf
+  mkdir -p "${outro_conf%/*}"
+  [[ ! -e $outro_conf ]] || mv "$outro_conf" "$scratch/outro.away"
+  echo enabled=yes >"$outro_conf"
+  assert_eq "and first of all with the shutdown animation on" "$(hypr_path "/usr/share/omarchy/bin:/usr/bin:/c")" "$b:/usr/share/omarchy/bin:/usr/bin:/c"
+  rm -f "$outro_conf"
+  [[ ! -e $scratch/outro.away ]] || mv "$scratch/outro.away" "$outro_conf"
+  mv "$b/owe" "$scratch/shim.away"
+  assert_eq "and as it was without the shim" "$(hypr_path "/disp:/usr/bin:$b")" "/disp:/usr/bin:$b"
+  mv "$scratch/shim.away" "$b/owe"
+else
+  echo "skip Hyprland's PATH: no lua here"
+fi
 mv "$HOME/.local/bin/owe" "$scratch/shim.away"
 assert "but only while the shim is there" test "$(session_owe)" != "$HOME/.local/bin/owe"
 mv "$scratch/shim.away" "$HOME/.local/bin/owe"

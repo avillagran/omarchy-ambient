@@ -584,6 +584,12 @@ chmod +x "$bindir/omarchy-ambient-select"
 # The first name of this command, and the one the plugin calls.
 ln -s omarchy-ambient-select "$bindir/omarchy-ambient-background-select"
 
+# The shortcuts file puts `owe`'s shim on the PATH of what Hyprland starts, the shell below
+# among them. An older omarchy-ambient does not know the command.
+if $first || [[ $("$bindir/omarchy-ambient" installed 2>/dev/null) == menu=yes* ]]; then
+  "$bindir/omarchy-ambient" _owe-shim >/dev/null 2>&1 || true
+fi
+
 # A bundle before 0.4.1 has no shortcut to install.
 [[ -f $b/hypr/ambient-background-selector.lua ]] && bind_shortcut "$b/hypr/ambient-background-selector.lua"
 

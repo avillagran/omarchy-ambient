@@ -128,6 +128,10 @@ assert_eq "with the program gone the launcher runs Omarchy's" "$(PATH="$OMARCHY_
 "$AMBIENT" screensaver --set demo >/dev/null 2>&1
 "$AMBIENT" install >/dev/null 2>&1
 assert "installing again keeps the clone of a live one" test -f "$plugin/Service.qml"
+# As a release before 0.9.19 left it when the shell did not answer in time.
+omarchy plugin disable omarchy-ambient.idle; omarchy plugin enable omarchy.idle
+"$AMBIENT" install >/dev/null 2>&1
+assert_eq "and turns on one that was left off" "$(enabled omarchy-ambient.idle) $(enabled omarchy.idle)" "true false"
 sed -i 's/^source=.*/source=text/' "$XDG_CONFIG_HOME/omarchy/ambient/screensaver.conf"
 "$AMBIENT" install >/dev/null 2>&1
 assert "and takes away one that Text Effects does not need" test ! -e "$plugin"

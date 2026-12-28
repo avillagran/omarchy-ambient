@@ -1110,6 +1110,15 @@ intro_already_claimed() {
   return 1
 }
 
+# False when the shell started without the shim on its PATH, as in the session
+# Ambient was installed in: it asks /usr/bin/owe for an intro, not Ambient.
+shell_finds_shim() {
+  local pid path
+  pid=$(pgrep -xo -u "$UID" quickshell) || return 0
+  path=$(tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | sed -n 's/^PATH=//p')
+  [[ -z $path || $(PATH=$path command -v owe) == "$OWE_SHIM" ]]
+}
+
 # Non-consuming check for on_background_change: true when BackgroundSwitch.qml
 # (via `owe intro-prepare` / `themeIntroBusy`) or `owe_intro_cmd` already owns
 # this intro switch, so omarchy-ambient-bg.service must not race or restart it.
@@ -1134,7 +1143,7 @@ intro_owned_by_shell() {
       return 0
     fi
   fi
-  if command -v omarchy-shell >/dev/null 2>&1 &&
+  if command -v omarchy-shell >/dev/null 2>&1 && shell_finds_shim &&
     [[ $(timeout 0.5 omarchy-shell shell themeIntroBusy 2>/dev/null || true) == pending ]]; then
     return 0
   fi
@@ -2905,7 +2914,7 @@ set_background_media() {
   else
     bat_mode=$(battery_choice 2>/dev/null || echo 20fps)
   fi
-  local want_loop=false
+  local want_loop=false owe_intro=false
   if [[ ${OMARCHY_AMBIENT_NO_LOOP:-0} != 1 && -n $loop && -x $vbin ]] && hypr_animations_enabled &&
      { ! on_battery || [[ $bat_mode == full || $bat_mode == 20fps ]]; }; then
     want_loop=true
@@ -2915,7 +2924,7 @@ set_background_media() {
     owe_make_way
     # Where OWE stays, it plays the intro of a still, as the shell asks it to.
     if ! $want_loop && [[ ! -f $OWE_TAKEOVER_MARKER ]] && owe_is_in_use; then
-      intro=
+      intro='' owe_intro=true
     fi
   fi
 
@@ -3009,7 +3018,7 @@ set_background_media() {
   fi
 
   # Plain still while a video is playing: smooth video -> still crossfade before stopping!
-  if [[ -S $VIDEO_SOCK ]]; then
+  if [[ -S $VIDEO_SOCK ]] && ! $owe_intro; then
     video_ipc "$(jq -cn --arg path "$target" '{cmd:"fade-to-still",path:$path,ms:350}')" >/dev/null 2>&1 || true
     clear_background
     theme_bg_set "$target" >/dev/null 2>&1 || true
@@ -3020,6 +3029,7 @@ set_background_media() {
 
   clear_background
   systemctl --user stop "$UNIT" 2>/dev/null || true
+  ! $owe_intro || owe_wait_ready
   theme_bg_set "$target"
 }
 
@@ -3162,6 +3172,16 @@ owe_is_active() {
 # It runs, or will again once the scene that stopped it for its session ends.
 owe_is_in_use() {
   [[ -f $OWE_STOPPED ]] || owe_is_active
+}
+
+# OWE starts again as a scene of Ambient's ends, and its command asks only once.
+owe_wait_ready() {
+  local i
+  for ((i = 0; i < 30; i++)); do
+    timeout 1 owe status >/dev/null 2>&1 && return 0
+    sleep 0.1
+  done
+  return 1
 }
 
 # This command's path as unit files may name it: anything else (spaces,
@@ -3398,6 +3418,13 @@ EOF
   # The shim goes just before /usr/bin, behind Omarchy's own dispatchers and mise.
   if [[ ! -e $OWE_UWSM_D ]] || grep -qF "$OWE_SHIM_TAG" "$OWE_UWSM_D" 2>/dev/null; then
     write_if_changed "$OWE_UWSM_D" "$(owe_uwsm_content)" || true
+  fi
+}
+
+# Before OWE is replaced, where it can be.
+owe_shim_prepare() {
+  if [[ ! -f $OWE_KEPT ]] && video_engine_present && { owe_is_enabled || owe_is_in_use; }; then
+    owe_shim_install
   fi
 }
 
@@ -4130,6 +4157,11 @@ install_idle() {
   omarchy plugin enable "$IDLE_ID" >/dev/null 2>&1 || { rm -rf "$IDLE_PLUGIN"; return 1; }
 }
 
+# A clone that is there and off: one that an earlier version could not turn on.
+idle_clone_off() {
+  omarchy plugin list --json 2>/dev/null | jq -e --arg id "$IDLE_ID" 'any(.[]; .id == $id and (.enabled | not))' >/dev/null 2>&1
+}
+
 uninstall_idle() {
   local plugin=${1:-$IDLE_PLUGIN}
   [[ -d $plugin ]] || return 0
@@ -4151,7 +4183,9 @@ sync_idle() {
   if native_launcher || [[ $(screensaver_selected) == text ]]; then
     uninstall_idle
   else
-    [[ -d $IDLE_PLUGIN ]] || install_idle
+    if [[ ! -d $IDLE_PLUGIN ]] || idle_clone_off; then
+      install_idle
+    fi
   fi
 }
 
@@ -4194,9 +4228,7 @@ omarchy_install() {
   fi
   # Until then the shim hands every call to OWE's own command. A session started
   # with it finds Ambient the moment OWE is replaced; without it, at the next login.
-  if [[ ! -f $OWE_KEPT ]] && video_engine_present && { owe_is_enabled || owe_is_in_use; }; then
-    owe_shim_install
-  fi
+  owe_shim_prepare
   if [[ -f $OWE_TAKEOVER_MARKER ]]; then
     echo "owe: replaced by omarchy-ambient, in all of Omarchy from your next login; remove brings it back"
   elif [[ -f $OWE_KEPT ]]; then
@@ -5288,7 +5320,13 @@ case $1 in
     systemctl --user stop "$UNIT" 2>/dev/null
     clear_background
     owe_restore
+    # Its menu is still there, and a background chosen in it replaces OWE again.
+    if native_menu || grep -qxF "$MENU_BEGIN" "$MENU_EXTENSION" 2>/dev/null; then
+      owe_shim_prepare
+    fi
     ;;
+  # For install.sh, before the session reads its shortcuts file.
+  _owe-shim) owe_shim_prepare ;;
   owe-takeover)
     case ${2:-status} in
       on)

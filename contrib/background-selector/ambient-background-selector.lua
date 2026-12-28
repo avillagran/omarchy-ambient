@@ -17,13 +17,14 @@ o.bind("SUPER + CTRL + T", "Theme selector", theme_cmd)
 -- Keep Ambient's video layer instant on boot/theme handoffs, matching OWE's rule.
 hl.layer_rule({ match = { namespace = "^omarchy-ambient-video$" }, no_anim = true, animation = "none" })
 
--- While Ambient replaces OWE (or shutdown outro is enabled), put ~/.local/bin
--- ahead of /usr/bin (and ahead of $OMARCHY_PATH/bin when outro is enabled) in
--- Hyprland's PATH so omarchy-shell and omarchy-menu reach Ambient's reversible shims.
+-- Ambient's reversible shims are in ~/.local/bin, which a session may list after
+-- /usr/bin. The one for `owe` goes just before /usr/bin, behind Omarchy's account
+-- dispatchers and mise; the shutdown outro's has to come before $OMARCHY_PATH/bin.
 do
   local home = os.getenv("HOME") or ""
   if home ~= "" then
-    local marker = io.open(home .. "/.local/state/omarchy/ambient-replaced-owe", "r")
+    local shim_dir = home .. "/.local/bin"
+    local shim = io.open(shim_dir .. "/owe", "r")
     local outro_enabled = false
     local outro_f = io.open(home .. "/.config/omarchy/ambient/outro.conf", "r")
     if outro_f then
@@ -31,17 +32,18 @@ do
       outro_f:close()
       if txt:match("enabled=yes") then outro_enabled = true end
     end
-    if marker or outro_enabled then
-      if marker then marker:close() end
-      local shim_dir = home .. "/.local/bin"
-      local omarchy_bin = (os.getenv("OMARCHY_PATH") or "/usr/share/omarchy") .. "/bin"
+    if shim or outro_enabled then
+      if shim then shim:close() end
       local cur = os.getenv("PATH") or "/usr/local/bin:/usr/bin"
-      local kept = {}
+      local kept, pos = {}, nil
       for entry in cur:gmatch("[^:]+") do
-        if entry ~= shim_dir then table.insert(kept, entry) end
+        if entry ~= shim_dir then
+          table.insert(kept, entry)
+          if entry == "/usr/bin" then pos = pos or #kept end
+        end
       end
-      local pos = (not outro_enabled and kept[1] == omarchy_bin) and 2 or 1
-      table.insert(kept, pos, shim_dir)
+      if outro_enabled then pos = 1 end
+      table.insert(kept, pos or 1, shim_dir)
       hl.env("PATH", table.concat(kept, ":"))
     end
   end
