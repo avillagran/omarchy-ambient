@@ -701,10 +701,17 @@ assert "a saved scene replaces OWE as it is installed" test -f "$marker" -a -f "
 "$AMBIENT" start fake mychoice
 assert "after owe-takeover off a scene does not replace OWE" test ! -e "$marker" -a ! -e "$dropin" -a ! -e "$shim"
 "$AMBIENT" install >"$scratch/out" 2>&1
-systemctl --user start owed.service
-reset_calls
-"$AMBIENT" set-background "$scratch/intro/1-sea.png" >/dev/null 2>&1
-assert "and leaves a still's intro to OWE" bash -c "! grep -q -- --to-still '$HOME/systemd-run.calls'"
+for state in "runs" "is stopped for a scene"; do
+  systemctl --user start owed.service
+  if [[ $state != runs ]]; then
+    systemctl --user stop owed.service
+    : >"$stopped_flag"
+  fi
+  reset_calls
+  "$AMBIENT" set-background "$scratch/intro/1-sea.png" >/dev/null 2>&1
+  assert "and leaves a still's intro to OWE, which $state" bash -c "! grep -q -- --to-still '$HOME/systemd-run.calls'"
+  rm -f "$stopped_flag"
+done
 assert "which install says" grep -q '^owe: stays, as you asked' "$scratch/out"
 assert "nor does installing again" test ! -e "$marker" -a ! -e "$dropin" -a ! -e "$shim"
 "$AMBIENT" owe-takeover on
@@ -712,6 +719,21 @@ assert "nor does installing again" test ! -e "$marker" -a ! -e "$dropin" -a ! -e
 "$AMBIENT" start fake mychoice
 assert "until it is turned on again" test -f "$marker"
 "$AMBIENT" remove >/dev/null 2>&1
+
+# Turned on while a scene holds an owed that is running and not enabled.
+owed_systemd active
+"$AMBIENT" owe-takeover off
+systemctl --user stop owed.service
+: >"$stopped_flag"
+"$AMBIENT" owe-takeover on
+assert_eq "a scene that stopped OWE does not hide it from owe-takeover on" "$(cat "$marker" 2>/dev/null)" active
+"$AMBIENT" remove >/dev/null 2>&1
+owed_systemd both
+
+# Beside another omarchy-ambient that stays, install.sh keeps a takeover.
+"$AMBIENT" install >/dev/null 2>&1
+OMARCHY_AMBIENT_KEEP_OWE_TAKEOVER=1 "$AMBIENT" remove >/dev/null 2>&1
+assert "with none, nothing of the shim is left" bash -c "! grep -rqs omarchy-ambient-owe-shim '$shim' '$XDG_CONFIG_HOME/environment.d' '$XDG_CONFIG_HOME/uwsm'"
 
 # An install before 0.9.19 replaced OWE at once: an update keeps it so, and
 # writes again what is missing.

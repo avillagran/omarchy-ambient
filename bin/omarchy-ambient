@@ -2914,7 +2914,7 @@ set_background_media() {
   if $want_loop || [[ -n $intro && -x $vbin ]]; then
     owe_make_way
     # Where OWE stays, it plays the intro of a still, as the shell asks it to.
-    if ! $want_loop && [[ ! -f $OWE_TAKEOVER_MARKER ]] && owe_is_active; then
+    if ! $want_loop && [[ ! -f $OWE_TAKEOVER_MARKER ]] && owe_is_in_use; then
       intro=
     fi
   fi
@@ -3159,6 +3159,11 @@ owe_is_active() {
   [[ $(systemctl --user is-active "$OWE_SERVICE" 2>/dev/null) == active ]]
 }
 
+# It runs, or will again once the scene that stopped it for its session ends.
+owe_is_in_use() {
+  [[ -f $OWE_STOPPED ]] || owe_is_active
+}
+
 # This command's path as unit files may name it: anything else (spaces,
 # quotes, % or $, which systemd and sh would both read) falls back to PATH.
 unit_safe_self() {
@@ -3286,7 +3291,7 @@ owe_takeover() {
   if [[ ! -f $OWE_TAKEOVER_MARKER ]]; then
     if owe_is_enabled; then
       prior=enabled
-    elif owe_is_active; then
+    elif owe_is_in_use; then
       prior=active
     else
       # No OWE here (or it is off already): nothing to replace, nothing to
@@ -4171,7 +4176,7 @@ omarchy_install() {
   fi
   # Until then the shim hands every call to OWE's own command. A session started
   # with it finds Ambient the moment OWE is replaced; without it, at the next login.
-  if [[ ! -f $OWE_KEPT ]] && { owe_is_enabled || owe_is_active; }; then
+  if [[ ! -f $OWE_KEPT ]] && { owe_is_enabled || owe_is_in_use; }; then
     owe_shim_install
   fi
   if [[ -f $OWE_TAKEOVER_MARKER ]]; then
@@ -4211,6 +4216,9 @@ omarchy_uninstall() {
     rm -f "$OWE_KEPT"
     # Opening the selector later turns its plugin on again.
     [[ ${OMARCHY_AMBIENT_KEEP_BACKGROUND:-} == 1 ]] || clear_background
+  elif [[ ! -f $OWE_TAKEOVER_MARKER ]]; then
+    # Nothing is replaced: the shim that waited for it goes with the rest.
+    owe_shim_remove
   fi
   echo "removed; Omarchy's own menu and idle service are back"
 }
