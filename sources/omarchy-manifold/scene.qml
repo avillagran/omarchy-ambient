@@ -120,6 +120,8 @@ Item {
             let at = scene.view_(scene.shot);
             if (scene.shift_ < 1 && scene.from) { const k = scene.smooth(scene.shift_); at = at.map((x, i) => scene.from[i] + (x - scene.from[i]) * k); }
             scene.eye = at;
+            // Bound to the camera's, its roll had Qt present every frame twice.
+            small.rotation = camera.sceneRotation;
 
             // Slow at first, and then it is everywhere.
             const far = Math.sqrt(at[0] * at[0] + at[1] * at[1] + at[2] * at[2]), p = shift.progress;
@@ -251,7 +253,6 @@ Item {
         PerspectiveCamera {
             id: small
             position: camera.scenePosition
-            rotation: camera.sceneRotation
             fieldOfView: camera.fieldOfView
             clipNear: camera.clipNear
             clipFar: camera.clipFar
