@@ -4,7 +4,7 @@ Live backgrounds and screensavers for [Omarchy](https://omarchy.org): programs
 that draw behind your windows instead of a still image or a video, or over
 everything once you step away.
 
-It **replaces OWE** (Omarchy's default wallpaper engine) reversibly with 1:1 `owe` CLI parity and replaces the built-in background/theme selector with a unified Carousel ↔ Tiles selector. Installing disables `owed.service` so zero background OWE RAM/CPU is spent, and `--uninstall` hands OWE and your shortcuts straight back.
+It **replaces OWE** (Omarchy's default wallpaper engine) reversibly with 1:1 `owe` CLI parity and replaces the built-in background/theme selector with a unified Carousel ↔ Tiles selector. Installing leaves OWE as it is: the first scene, video, or theme loop or intro you choose in Ambient replaces it, so the two never run side by side. `omarchy-ambient owe-takeover off` hands it back and keeps it, and `--uninstall` hands back OWE and your shortcuts.
 
 It comes with three:
 
@@ -143,7 +143,7 @@ Installed this way, `omarchy-ambient update` brings the latest release, and the 
 
 It needs Omarchy 4.0 or newer, on x86_64 or ARM64.
 It installs for your user under `~/.local`, without sudo, verifies the download,
-replaces OWE reversibly (with 1:1 `owe` CLI compatibility), and warms the
+leaves OWE in place until you choose one of Ambient's backgrounds, and warms the
 selector caches. Remove it with the same command, ending in
 `| bash -s -- --uninstall` (which hands OWE and your shortcuts right back).
 After the install:
@@ -162,10 +162,10 @@ The `omarchy-ambient` package, from a repository that carries it or built from
 `packaging/arch/PKGBUILD`, changes nothing until you turn it on:
 
 ```sh
-omarchy-ambient install   # the selector, menu entries, live screensaver, and OWE's place
+omarchy-ambient install   # the selector and its menu entries
 ```
 
-Log out and back in once, so that Omarchy's own background commands reach it too.
+The first background of Ambient's you choose replaces OWE. Log out and back in once after that, so that Omarchy's own background commands reach Ambient too.
 
 The shortcuts are one optional line at the end of `~/.config/hypr/hyprland.lua`:
 
@@ -265,7 +265,9 @@ and:
 
 - starts one program per monitor (or one in total), and follows monitors
   being plugged in and out;
-- pauses OWE while a live background runs, and resumes it afterwards;
+- replaces OWE from the first live background you choose, reversibly; after
+  `omarchy-ambient owe-takeover off` it only stops OWE while one runs, and
+  starts it again afterwards;
 - freezes a monitor's program with SIGSTOP while the monitor is off, shows
   a fullscreen window or is covered edge to edge by tiled windows, and while
   the session is locked, so a background nobody sees costs nothing. With
@@ -439,11 +441,12 @@ Omarchy releases that know about omarchy-ambient offer live backgrounds
 and screensavers by themselves. On the others, one command turns
 **Style › Background** into a submenu (Theme, Screensaver, Amiga Demos when
 installed, Random), where **Screensaver** opens the selector with live
-previews straight away, adds **Set ASCII Scenes …** to the screensaver menu,
-and routes the idle screensaver through omarchy-ambient:
+previews straight away, and adds **Set ASCII Scenes …** to the screensaver menu.
+Once you choose a live screensaver, the idle service runs it through
+omarchy-ambient, and choosing one of Omarchy's own puts that service back:
 
 ```sh
-omarchy-ambient install     # menu rows, and the idle service routed
+omarchy-ambient install     # the menu rows
 omarchy-ambient installed   # menu=yes|no|native idle=yes|no|native
 omarchy-ambient remove      # Omarchy's own menu and idle service back
 ```

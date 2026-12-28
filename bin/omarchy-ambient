@@ -213,6 +213,9 @@ LOGIN_INTRO_MARKER=$STATE_DIR/ambient-login-intro.session-id
 OWE_SERVICE=owed.service
 SYSTEMD_USER_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 OWE_TAKEOVER_MARKER=$STATE_DIR/ambient-replaced-owe
+# `owe-takeover off` was asked for: a live background only borrows the screen
+# from OWE from then on, until `owe-takeover on` or `enable`.
+OWE_KEPT=$STATE_DIR/ambient-keeps-owe
 OWE_DROPIN=$SYSTEMD_USER_DIR/$OWE_SERVICE.d/50-omarchy-ambient.conf
 BG_WATCH_PATH=$SYSTEMD_USER_DIR/omarchy-ambient-bg.path
 BG_WATCH_SERVICE=$SYSTEMD_USER_DIR/omarchy-ambient-bg.service
@@ -2878,6 +2881,7 @@ set_background_media() {
 
   if is_video_path "$target"; then
     if [[ -x $vbin ]]; then
+      owe_make_way
       load_hyprland_plugin >/dev/null 2>&1 || true
       save_background video "$target"
       # The running vdirect takes the clip in place; otherwise the unit starts over.
@@ -2903,6 +2907,10 @@ set_background_media() {
   if [[ ${OMARCHY_AMBIENT_NO_LOOP:-0} != 1 && -n $loop && -x $vbin ]] && hypr_animations_enabled &&
      { ! on_battery || [[ $bat_mode == full || $bat_mode == 20fps ]]; }; then
     want_loop=true
+  fi
+  # A still alone is the shell's to show, and OWE may stay.
+  if $want_loop || [[ -n $intro && -x $vbin ]]; then
+    owe_make_way
   fi
 
   # A loop (after its intro) the running vdirect takes in place: no restart,
@@ -3315,6 +3323,13 @@ owe_takeover() {
   return 0
 }
 
+# Installing Ambient leaves OWE as it is. It is replaced the first time Ambient
+# has something of its own to draw: a scene, a video, a theme's loop or intro.
+owe_make_way() {
+  [[ ! -f $OWE_TAKEOVER_MARKER && ! -f $OWE_KEPT ]] || return 0
+  owe_takeover 2>/dev/null || true
+}
+
 OWE_SHIM=${OMARCHY_AMBIENT_OWE_SHIM_PATH:-$HOME/.local/bin/owe}
 OWE_SHIM_TAG="# omarchy-ambient-owe-shim"
 OWE_ENV_D=${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/50-omarchy-ambient.conf
@@ -3411,9 +3426,10 @@ owe_hand_back() {
   local replaced=false
   [[ ! -f $OWE_TAKEOVER_MARKER ]] || replaced=true
   owe_restore
-  if $replaced && [[ ${OMARCHY_AMBIENT_KEEP_BACKGROUND:-} != 1 ]]; then
-    clear_background
-  fi
+  [[ ${OMARCHY_AMBIENT_KEEP_BACKGROUND:-} != 1 ]] || return 0
+  ensure_dir "$STATE_DIR"
+  : >"$OWE_KEPT"
+  ! $replaced || clear_background
 }
 
 owe_takeover_status() {
@@ -3698,6 +3714,9 @@ select_screensaver() {
   echo "source=$id" >"$temp"
   [[ -z $choice ]] || echo "choice=$choice" >>"$temp"
   mv -f "$temp" "$SCREENSAVER_CONF"
+  if grep -qxF "$MENU_BEGIN" "$MENU_EXTENSION" 2>/dev/null || native_menu; then
+    sync_idle
+  fi
 }
 
 # Runs a screensaver in the foreground until the user is back. Only one runs
@@ -4080,6 +4099,16 @@ uninstall_idle() {
   omarchy plugin enable omarchy.idle >/dev/null 2>&1
 }
 
+# Omarchy's idle service only knows its own screensavers: it is cloned while a
+# live one is chosen, and is Omarchy's own again with any other.
+sync_idle() {
+  if native_launcher || [[ $(screensaver_selected) == text ]]; then
+    uninstall_idle
+  else
+    [[ -d $IDLE_PLUGIN ]] || install_idle
+  fi
+}
+
 # What omarchy-bg-live left running or wired up runs a program that is gone.
 remove_legacy() {
   uninstall_idle "$LEGACY_IDLE_PLUGIN"
@@ -4102,13 +4131,26 @@ omarchy_install() {
     echo "screensaver: this Omarchy hands over to omarchy-ambient itself"
   else
     install_launcher
-    if [[ -d $IDLE_PLUGIN ]] || install_idle; then
+    sync_idle
+    if [[ -d $IDLE_PLUGIN ]]; then
       echo "screensaver: the idle timeout runs $LAUNCHER"
+    elif [[ $(screensaver_selected) == text ]]; then
+      echo "screensaver: Omarchy's idle service stays as it is until you choose a live one"
     fi
   fi
 
-  owe_takeover
-  [[ -f $OWE_TAKEOVER_MARKER ]] && echo "owe: replaced by omarchy-ambient, in all of Omarchy from your next login; remove brings it back"
+  # An update refreshes what an earlier one wrote. A background of Ambient's
+  # that is still saved is one it has to draw.
+  if [[ -f $OWE_TAKEOVER_MARKER ]]; then
+    owe_takeover
+  elif background_selected >/dev/null; then
+    owe_make_way
+  fi
+  if [[ -f $OWE_TAKEOVER_MARKER ]]; then
+    echo "owe: replaced by omarchy-ambient, in all of Omarchy from your next login; remove brings it back"
+  else
+    echo "owe: stays as it is until you choose one of omarchy-ambient's backgrounds"
+  fi
   # The shutdown outro goes on from this program, not from a copy that went.
   grep -qxF 'enabled=yes' "$OUTRO_CONF" 2>/dev/null && outro_shim_install
   if [[ -f $selector_dir/manifest.json ]] || selector_copied; then
@@ -4133,6 +4175,7 @@ omarchy_uninstall() {
   if [[ ${OMARCHY_AMBIENT_KEEP_OWE_TAKEOVER:-} != 1 ]]; then
     systemctl --user -q is-active "$UNIT" 2>/dev/null && systemctl --user stop "$UNIT" 2>/dev/null
     owe_restore
+    rm -f "$OWE_KEPT"
     # Opening the selector later turns its plugin on again.
     [[ ${OMARCHY_AMBIENT_KEEP_BACKGROUND:-} == 1 ]] || clear_background
   fi
@@ -5063,6 +5106,7 @@ case $1 in
     memo_source_settings "$2"
     remember_scene_engine "$2"
     choice=$(prepare_and_pick "$2" "$3") || exit 0
+    owe_make_way
     save_background "$2" "$choice"
     start_unit "$2" "$choice"
     ;;
@@ -5175,6 +5219,7 @@ case $1 in
     ;;
   # Ambient on: OWE off for good, and the saved live background back.
   enable)
+    rm -f "$OWE_KEPT"
     owe_takeover
     restore_background
     ;;
@@ -5187,7 +5232,10 @@ case $1 in
     ;;
   owe-takeover)
     case ${2:-status} in
-      on) owe_takeover ;;
+      on)
+        rm -f "$OWE_KEPT"
+        owe_takeover
+        ;;
       off) owe_hand_back ;;
       status) owe_takeover_status ;;
       *) echo "Usage: omarchy-ambient owe-takeover [on|off|status]" >&2; exit 1 ;;

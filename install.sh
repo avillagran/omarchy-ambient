@@ -223,7 +223,7 @@ owe_handback() {
       kill -TERM "$intro_pid" 2>/dev/null || true
     fi
   fi
-  rm -f "$run/owe-replacing" "$run/owe-handoff" "$run/owe-stopped" "$run/bg-expect" "$run/hotswap-expect" "$run/bg-link-sig" "$run/intro-hold"
+  rm -f "$run/owe-replacing" "$run/owe-handoff" "$run/owe-stopped" "$run/bg-expect" "$run/hotswap-expect" "$run/bg-link-sig" "$run/intro-hold" "$HOME/.local/state/omarchy/ambient-keeps-owe"
   local owe_shim=${OMARCHY_AMBIENT_OWE_SHIM_PATH:-$HOME/.local/bin/owe}
   local file
   for file in "$owe_shim" "$config/environment.d/50-omarchy-ambient.conf" "$config/uwsm/env.d/50-omarchy-ambient"; do
@@ -610,7 +610,7 @@ if $enabled; then
     restart_shell >/dev/null 2>&1 || say "Restart the shell by hand: omarchy restart shell"
   fi
 fi
-if $first && [[ $("$bindir/omarchy-ambient" installed 2>/dev/null) != "menu=yes idle=yes" ]]; then
+if $first && [[ $("$bindir/omarchy-ambient" installed 2>/dev/null) != menu=yes* ]]; then
   : >"$selector/added-menu"
 fi
 # A later run only refreshes rows that are there: someone may have removed them.

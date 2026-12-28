@@ -204,6 +204,7 @@ rm -rf "$XDG_DATA_HOME/omarchy-ambient-saved"
 rm -rf "$sources/demo" "$data/demo" "$HOME/.local/bin/omarchy-ambient"
 menu=$XDG_CONFIG_HOME/omarchy/extensions/omarchy-menu.jsonc
 "$AMBIENT" install >/dev/null 2>&1
+# With the live screensaver put back above chosen, both.
 assert_eq "the menu starts installed" "$("$AMBIENT" installed)" "menu=yes idle=yes"
 ln -s "$AMBIENT" "$HOME/.local/bin/omarchy-ambient"
 before=$(sha256sum <"$menu")
@@ -261,13 +262,15 @@ assert "removal of an older install moves its scenes aside" test ! -e "$sources/
 assert_eq "into the saved folder" "$(cat "$saved/demo.2/source.conf")" "name=Demo"
 assert "and says where" grep -qF "Saved demo in $saved/demo.2" <<<"$output"
 
-# Installed, Ambient replaces OWE; removed, it hands OWE back as it was:
+# Installed, Ambient leaves OWE alone until it has something to draw, and then
+# replaces it (take_over, here); removed, it hands OWE back as it was:
 # through its own remove, through owe-takeover off when the menu rows were
 # not its to remove, and by itself when the command is already gone.
 marker=$HOME/.local/state/omarchy/ambient-replaced-owe
 dropin=$XDG_CONFIG_HOME/systemd/user/owed.service.d/50-omarchy-ambient.conf
 bg_path=$XDG_CONFIG_HOME/systemd/user/omarchy-ambient-bg.path
 restore_svc=$XDG_CONFIG_HOME/systemd/user/omarchy-ambient-restore.service
+take_over() { "$HOME/.local/bin/omarchy-ambient" owe-takeover on; }
 handed_back() { [[ ! -e $marker && ! -e $dropin && ! -e $bg_path && ! -e $restore_svc ]] && owed_active && owed_enabled; }
 # Taking over needs a video engine that runs; the bundle here may have none.
 stub video-engine 'exit 0'
@@ -280,18 +283,28 @@ rm -f "$HOME/.local/bin/omarchy-ambient"
 ln -s "$AMBIENT" "$HOME/.local/bin/omarchy-ambient"
 owed_systemd both
 assert "it installs beside the user's own Ambient" bash "$install_sh"
-assert "which replaces OWE" test -f "$marker" -a -f "$dropin" -a -f "$bg_path"
+assert "with OWE as it was" handed_back
+take_over
+assert "until it replaces it" test -f "$marker" -a -f "$dropin" -a -f "$bg_path"
 assert "it uninstalls beside the user's own Ambient" bash "$install_sh" --uninstall
 assert_eq "whose command is back" "$(readlink "$HOME/.local/bin/omarchy-ambient")" "$AMBIENT"
 assert "and still replaces OWE" test -f "$marker" -a -f "$dropin" -a -f "$bg_path"
 assert "so owed stays down" bash -c "! test -e '$HOME/.owed/active'"
 "$AMBIENT" owe-takeover off
+kept_owe=$HOME/.local/state/omarchy/ambient-keeps-owe
+assert "asked to give OWE back, it remembers" test -f "$kept_owe"
 rm -f "$HOME/.local/bin/omarchy-ambient"
 rm -rf "$sources/demo" "$sources/other" "$data/demo" "$data/other"
 
 owed_systemd both
 assert "it installs over a running OWE" bash "$install_sh"
-assert "which it replaces" test -f "$marker" -a -f "$dropin" -a -f "$bg_path"
+assert "which goes on" handed_back
+assert "an uninstall right away" bash "$install_sh" --uninstall
+assert "leaves it there" handed_back
+assert "and forgets what was asked of it" test ! -e "$kept_owe"
+assert "it installs over it again" bash "$install_sh"
+"$HOME/.local/bin/omarchy-ambient" start demo >/dev/null 2>&1
+assert "the first scene replaces it" test -f "$marker" -a -f "$dropin" -a -f "$bg_path"
 assert "and stops" bash -c "! test -e '$HOME/.owed/active'"
 assert "the drop-in names the installed command" grep -qF "[ -x \"$HOME/.local/bin/omarchy-ambient\" ]" "$dropin"
 : >"$HOME/systemctl.calls"
@@ -360,6 +373,7 @@ export OMARCHY_AMBIENT_PACKAGE=
 
 owed_systemd both
 assert "it installs for a menu that was already there" bash "$install_sh"
+take_over
 rm -f "$data/selector/added-menu"
 # A scene of the user's own, chosen: handing OWE back must not lose the choice.
 printf 'source=my-own\n' >"$XDG_CONFIG_HOME/omarchy/ambient/background.conf"
@@ -382,6 +396,7 @@ rm -f "$XDG_CONFIG_HOME/omarchy/ambient/background.conf"
 
 owed_systemd both
 assert "it installs again" bash "$install_sh"
+take_over
 rm -f "$HOME/.local/bin/omarchy-ambient"
 assert "it uninstalls with the command already gone" bash "$install_sh" --uninstall
 assert "and hands OWE back by itself" handed_back
@@ -392,6 +407,7 @@ assert "with nothing left ahead of it in the session's PATH" test ! -e "$XDG_CON
 for garbled in '' 'zz?'; do
   owed_systemd both
   bash "$install_sh" >/dev/null 2>&1
+  take_over
   printf '%s' "$garbled" >"$marker"
   systemctl --user stop owed.service
   rm -f "$HOME/.local/bin/omarchy-ambient"

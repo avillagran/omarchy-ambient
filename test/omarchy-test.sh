@@ -87,7 +87,12 @@ assert_eq "the scenes are checked unless text, Amiga or Game Vibes is chosen" "$
 assert_eq "Preview runs the routed launcher" "$(row style.screensaver.live-preview action)" "$launcher force"
 assert_eq "so does System > Screensaver" "$(row system.screensaver action)" "$launcher force"
 
-assert "the idle service is cloned" test -f "$plugin/Service.qml"
+assert "with no live screensaver chosen the idle service stays Omarchy's" test ! -e "$plugin"
+assert_eq "status says so" "$("$AMBIENT" installed)" "menu=yes idle=no"
+stub omarchy-toggle-enabled 'exit 1'
+assert_eq "Preview runs Omarchy's" "$(PATH="$OMARCHY_PATH/bin:$PATH" "$launcher" force)" "stock force"
+"$AMBIENT" screensaver --set demo >/dev/null 2>&1
+assert "choosing a live one clones the idle service" test -f "$plugin/Service.qml"
 assert "the clone runs the routed launcher" grep -qF "|| \\\"$launcher\\\"\")" "$plugin/Service.qml"
 assert_eq "the clone is enabled" "$(enabled omarchy-ambient.idle)" "true"
 assert_eq "and replaces Omarchy's" "$(enabled omarchy.idle)" "false"
@@ -95,6 +100,8 @@ assert_eq "status says both are installed" "$("$AMBIENT" installed)" "menu=yes i
 
 stub omarchy-toggle-enabled 'exit 1'
 PATH="$OMARCHY_PATH/bin:$PATH" "$AMBIENT" screensaver --set text
+assert "choosing Text Effects takes the clone away" test ! -e "$plugin"
+assert_eq "and Omarchy's is back" "$(enabled omarchy.idle)" "true"
 assert_eq "with Text Effects chosen the launcher runs Omarchy's" "$(PATH="$OMARCHY_PATH/bin:$PATH" "$launcher" force)" "stock force"
 stub omarchy-toggle-enabled 'exit 0'
 assert "with the screensaver turned off the launcher does nothing" bash -c "! PATH='$OMARCHY_PATH/bin:$PATH' '$launcher'"
@@ -108,7 +115,15 @@ sed -i "s|^ambient=.*|ambient=$scratch/gone/omarchy-ambient|" "$scratch/orphan"
 assert "the launcher names the program once" grep -qxF "ambient=$scratch/gone/omarchy-ambient" "$scratch/orphan"
 assert_eq "with the program gone the launcher runs Omarchy's" "$(PATH="$OMARCHY_PATH/bin:$PATH" "$scratch/orphan" force)" "stock force"
 
+# An earlier release cloned it for everyone.
+"$AMBIENT" screensaver --set demo >/dev/null 2>&1
 "$AMBIENT" install >/dev/null 2>&1
+assert "installing again keeps the clone of a live one" test -f "$plugin/Service.qml"
+sed -i 's/^source=.*/source=text/' "$XDG_CONFIG_HOME/omarchy/ambient/screensaver.conf"
+"$AMBIENT" install >/dev/null 2>&1
+assert "and takes away one that Text Effects does not need" test ! -e "$plugin"
+assert_eq "with Omarchy's own back" "$(enabled omarchy.idle)" "true"
+"$AMBIENT" screensaver --set demo >/dev/null 2>&1
 assert_eq "installing again leaves one block" "$(grep -c '>>> omarchy-ambient' "$extension")" "1"
 
 "$AMBIENT" remove >/dev/null 2>&1
@@ -117,6 +132,8 @@ assert "the clone is gone" test ! -e "$plugin"
 assert "and the launcher" test ! -e "$launcher"
 assert_eq "Omarchy's idle service is back" "$(enabled omarchy.idle)" "true"
 assert_eq "status says nothing is installed" "$("$AMBIENT" installed)" "menu=no idle=no"
+"$AMBIENT" screensaver --set demo >/dev/null 2>&1
+assert "not installed, choosing one leaves the idle service alone" test ! -e "$plugin"
 
 rm "$extension"
 fake_omarchy appearance

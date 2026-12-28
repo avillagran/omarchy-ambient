@@ -648,10 +648,51 @@ stub omarchy 'exit 1'
 export OMARCHY_PATH=$scratch/no-omarchy
 owed_systemd both
 restore_svc=$XDG_CONFIG_HOME/systemd/user/omarchy-ambient-restore.service
+shim=$HOME/.local/bin/owe
+untouched() { [[ ! -e $marker && ! -e $dropin && ! -e $bg_path && ! -e $restore_svc && ! -e $shim ]] && owed_active && owed_enabled; }
+rm -f "$saved_bg" "${marker%/*}/ambient-keeps-owe"
+reset_calls
 "$AMBIENT" install >"$scratch/out" 2>&1
-assert "install replaces OWE" test -f "$marker" -a -f "$dropin" -a -f "$bg_path" -a -f "$restore_svc"
+assert "install leaves OWE as it is" untouched
+assert "and never touches its service" bash -c "! grep -qE '(stop|disable|start|enable).*owed' '$calls'"
+assert "and says so" grep -q '^owe: stays as it is until you choose' "$scratch/out"
+"$AMBIENT" restore
+assert "nor does the next start of the shell replace it" untouched
+# A still alone is the shell's.
+printf still >"$scratch/plain.png"
+"$AMBIENT" set-background "$scratch/plain.png" >/dev/null 2>&1
+assert "a still leaves OWE in place" untouched
+"$AMBIENT" start fake mychoice
+assert "the first scene chosen replaces OWE" test -f "$marker" -a -f "$dropin" -a -f "$bg_path" -a -f "$restore_svc" -a -x "$shim"
+assert "which stops" bash -c "! test -e '$HOME/.owed/active'"
+assert "and the scene starts" grep -q 'supervise fake mychoice' "$HOME/systemd-run.calls"
+"$AMBIENT" remove >/dev/null 2>&1
+assert "remove leaves nothing of it" untouched
+printf video >"$scratch/clip.mp4"
+"$AMBIENT" install >/dev/null 2>&1
+"$AMBIENT" set-background "$scratch/clip.mp4" >/dev/null 2>&1
+assert "and so does the first video" test -f "$marker" -a -f "$dropin" -a -f "$bg_path"
+
+# Asked to keep OWE, Ambient does not replace it for a scene or an update.
+"$AMBIENT" owe-takeover off
+"$AMBIENT" start fake mychoice
+assert "after owe-takeover off a scene does not replace OWE" test ! -e "$marker" -a ! -e "$dropin" -a ! -e "$shim"
+"$AMBIENT" install >/dev/null 2>&1
+assert "nor does installing again" test ! -e "$marker" -a ! -e "$dropin" -a ! -e "$shim"
+"$AMBIENT" owe-takeover on
+"$AMBIENT" disable
+"$AMBIENT" start fake mychoice
+assert "until it is turned on again" test -f "$marker"
+"$AMBIENT" remove >/dev/null 2>&1
+
+# An install before 0.9.19 replaced OWE at once: an update keeps it so, and
+# writes again what is missing.
+"$AMBIENT" owe-takeover on
+rm -f "$dropin" "$restore_svc" "$saved_bg"
+"$AMBIENT" install >"$scratch/out" 2>&1
+assert "an update keeps OWE replaced" test -f "$marker" -a -f "$dropin" -a -f "$bg_path" -a -f "$restore_svc"
 assert "restore service restores saved background on graphical-session" grep -q "ExecStart=.* restore" "$restore_svc"
-assert "and says so" grep -q '^owe: replaced by omarchy-ambient' "$scratch/out"
+assert "and says it" grep -q '^owe: replaced by omarchy-ambient' "$scratch/out"
 assert_eq "installed still prints only the menu and idle state" "$("$AMBIENT" installed)" "menu=yes idle=no"
 "$AMBIENT" remove >/dev/null 2>&1
 assert "remove hands OWE back" test ! -e "$marker" -a ! -e "$dropin" -a ! -e "$bg_path" -a ! -e "$restore_svc"
